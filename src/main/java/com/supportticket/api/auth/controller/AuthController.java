@@ -48,6 +48,11 @@ public class AuthController {
         return ResponseEntity.noContent().build();
     }
 
+    @PostMapping("/refresh")
+    public AuthResponse refresh(@Valid @RequestBody RefreshTokenRequest request) {
+        return authService.refresh(request.refreshToken());
+    }
+
     @GetMapping("/me")
     public UserResponse me(@AuthenticationPrincipal UserPrincipal me) {
         return userService.getById(me.getId());
