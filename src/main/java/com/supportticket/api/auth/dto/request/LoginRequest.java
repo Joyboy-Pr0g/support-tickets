@@ -1,4 +1,4 @@
-package com.supportticket.api.user.dto.request;
+package com.supportticket.api.auth.dto.request;
 
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Email;

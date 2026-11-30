@@ -13,9 +13,11 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.context.request.WebRequest;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
-
+import com.fasterxml.jackson.databind.exc.InvalidFormatException;
+import java.util.Arrays;
+import java.util.stream.Collectors;
 import com.fasterxml.jackson.databind.exc.UnrecognizedPropertyException;
-
+import org.springframework.core.NestedExceptionUtils;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -99,15 +101,38 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 
     @Override
     protected ResponseEntity<Object> handleHttpMessageNotReadable(
-            HttpMessageNotReadableException ex, HttpHeaders headers,
-            HttpStatusCode stauts, WebRequest request) {
+            HttpMessageNotReadableException ex,
+            HttpHeaders headers,
+            HttpStatusCode status,
+            WebRequest request) {
 
         String detail = "Request body is missing or malformed";
-        if (ex.getCause() instanceof UnrecognizedPropertyException unknown) {
+
+        Throwable cause = NestedExceptionUtils.getMostSpecificCause(ex);
+
+        if (cause instanceof UnrecognizedPropertyException unknown) {
+
             detail = "Unknown field '" + unknown.getPropertyName() + "'";
+
+        } else if (cause instanceof InvalidFormatException invalid
+                && invalid.getTargetType().isEnum()) {
+
+            String allowedValues = Arrays.stream(
+                    invalid.getTargetType().getEnumConstants())
+                    .map(Object::toString)
+                    .collect(Collectors.joining(", "));
+
+            detail = String.format(
+                    "Invalid value '%s'. Allowed values: %s",
+                    invalid.getValue(),
+                    allowedValues);
         }
-        ProblemDetail pd = ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, detail);
+
+        ProblemDetail pd = ProblemDetail.forStatusAndDetail(
+                HttpStatus.BAD_REQUEST, detail);
+
         pd.setTitle("Malformed request");
+
         return ResponseEntity.badRequest().body(pd);
     }
 

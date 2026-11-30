@@ -1,9 +1,13 @@
 package com.supportticket.api.user.service;
 
+import com.supportticket.api.common.exception.BusinessRuleException;
 import com.supportticket.api.common.exception.DuplicateResourceException;
 import com.supportticket.api.common.exception.ResourceNotFoundException;
 import com.supportticket.api.common.response.PageResponse;
 import com.supportticket.api.common.utils.CursorUtils;
+import com.supportticket.api.common.utils.PasswordGenerator;
+import com.supportticket.api.security.UserPrincipal;
+import com.supportticket.api.auth.dto.request.RegisterRequest;
 import com.supportticket.api.user.dto.request.CreateUserRequest;
 import com.supportticket.api.user.dto.request.ListUserRequest;
 import com.supportticket.api.user.dto.request.UpdateUserRequest;
@@ -19,7 +23,6 @@ import org.springframework.data.domain.Sort;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-
 import java.util.List;
 
 @Service
@@ -39,11 +42,13 @@ public class UserService {
             throw new DuplicateResourceException("This email alreayd exists!");
         }
 
+        String password = PasswordGenerator.generate();
+
         User user = new User(
                 request.fullName(),
                 email,
-                passwordEncoder.encode(request.password()),
-                Role.CUSTOMER);
+                passwordEncoder.encode(password),
+                request.role());
 
         return userRepo.save(user);
     }
@@ -100,8 +105,17 @@ public class UserService {
     }
 
     @Transactional
-    public void delete(Long id) {
+    public void delete(Long id, UserPrincipal me) {
+        if (me.getId() == id) {
+            throw new BusinessRuleException("ADMIN and SUB_ADMIN can not delete their own account");
+        }
         User user = findOrThrow(id);
+        if (user.getRole() == Role.ADMIN) {
+            throw new BusinessRuleException("Can not delete another admin");
+        }
+        if (me.getRole() == Role.SUB_AADMIN && user.getRole() == Role.SUB_AADMIN) {
+            throw new BusinessRuleException("SUB_ADMIN Can not delete another SUB_ADMIN");
+        }
         userRepo.deleteById(user.getId());
 
     }

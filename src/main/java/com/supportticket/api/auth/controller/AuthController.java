@@ -12,9 +12,9 @@ import org.springframework.web.bind.annotation.RestController;
 
 import com.supportticket.api.auth.dto.response.AuthResponse;
 import com.supportticket.api.auth.service.AuthService;
-import com.supportticket.api.user.dto.request.CreateUserRequest;
-import com.supportticket.api.user.dto.request.LoginRequest;
 import com.supportticket.api.user.dto.response.UserResponse;
+import com.supportticket.api.auth.dto.request.LoginRequest;
+import com.supportticket.api.auth.dto.request.RegisterRequest;
 import com.supportticket.api.auth.dto.request.RefreshTokenRequest;
 import org.springframework.http.HttpHeaders;
 
@@ -36,7 +36,7 @@ public class AuthController {
     }
 
     @PostMapping("/register")
-    public AuthResponse register(@Valid @RequestBody CreateUserRequest request) {
+    public AuthResponse register(@Valid @RequestBody RegisterRequest request) {
         return authService.regsiter(request);
     }
 
