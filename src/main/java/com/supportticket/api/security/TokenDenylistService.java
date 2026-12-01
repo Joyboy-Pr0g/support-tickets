@@ -21,11 +21,15 @@ public class TokenDenylistService {
     private final StringRedisTemplate redis;
 
     public void deny(String jti, Date expiresAt) {
-        Duration ttl = Duration.between(Instant.now(), expiresAt.toInstant());
-        if (ttl.isNegative() || ttl.isZero()) {
-            return;
+        try {
+            Duration ttl = Duration.between(Instant.now(), expiresAt.toInstant());
+            if (ttl.isNegative() || ttl.isZero()) {
+                return;
+            }
+            redis.opsForValue().set(PREFIX + jti, "1", ttl);
+        } catch (DataAccessException ex) {
+            log.warn("Redis unavailable, could not deny access token {}", jti, ex);
         }
-        redis.opsForValue().set(PREFIX + jti, "1", ttl);
     }
 
     public boolean isDenied(String jti) {

@@ -3,10 +3,12 @@ package com.supportticket.api.user.controller;
 import org.springframework.web.bind.annotation.RestController;
 import com.supportticket.api.common.response.PageResponse;
 import com.supportticket.api.security.UserPrincipal;
+import com.supportticket.api.user.dto.request.ChangeUserRoleRequest;
 import com.supportticket.api.user.dto.request.CreateUserRequest;
 import com.supportticket.api.user.dto.request.ListUserRequest;
+import com.supportticket.api.user.dto.request.UpdateUserRequest;
+import com.supportticket.api.user.dto.response.CreatedUser;
 import com.supportticket.api.user.dto.response.UserResponse;
-import com.supportticket.api.user.entity.User;
 import com.supportticket.api.user.service.UserService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -27,20 +29,12 @@ public class UserController {
 
     @PostMapping
     @PreAuthorize("hasAnyRole('ADMIN','SUB_ADMIN')")
-    public ResponseEntity<UserResponse> create(@Valid @RequestBody
-    CreateUserRequest request) {
-    User user = userService.create(request);
-    UserResponse created = new UserResponse(
-    user.getId(),
-    user.getFullName(),
-    user.getEmail(),
-    user.getRole(),
-    user.isEnabled(),
-    user.getCreatedAt(),
-    user.getUpdatedAt());
+    public ResponseEntity<CreatedUser> create(
+            @AuthenticationPrincipal UserPrincipal me, @Valid @RequestBody CreateUserRequest request) {
+        CreatedUser createdUseruser = userService.create(request, me);
 
-    return ResponseEntity.created(URI.create("/api/users/" +
-    created.id())).body(created);
+        return ResponseEntity.created(URI.create("/api/users/" +
+                createdUseruser.user().id())).body(createdUseruser);
     }
 
     @GetMapping("/{id}")
@@ -55,9 +49,29 @@ public class UserController {
         return userService.list(request);
     }
 
+    @GetMapping("/me")
+    public UserResponse me(@AuthenticationPrincipal UserPrincipal me) {
+        return userService.getById(me.getId());
+    }
+
+    @PutMapping("/me")
+    public UserResponse update(@AuthenticationPrincipal UserPrincipal me,
+            @Valid @RequestBody UpdateUserRequest request) {
+        return userService.update(me.getId(), request);
+    }
+
+    @PreAuthorize("hasAnyRole('ADMIN','SUB_ADMIN')")
+    @PutMapping("/{id}/role")
+    public UserResponse changeUserRole(
+            @AuthenticationPrincipal UserPrincipal me,
+            @PathVariable Long id,
+            @Valid @RequestBody ChangeUserRoleRequest request) {
+        return userService.changeUserRole(me, request,id);
+    }
+
     @DeleteMapping("/{id}")
     @PreAuthorize("hasAnyRole('ADMIN','SUB_ADMIN')")
-    public ResponseEntity<Void> delete(@AuthenticationPrincipal UserPrincipal me ,@PathVariable Long id) {
+    public ResponseEntity<Void> delete(@AuthenticationPrincipal UserPrincipal me, @PathVariable Long id) {
         userService.delete(id, me);
         return ResponseEntity.noContent().build();
     }

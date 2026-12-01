@@ -3,6 +3,7 @@ package com.supportticket.api.common.utils;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.Base64;
+import com.supportticket.api.common.exception.BusinessRuleException;
 
 public final class CursorUtils {
     private CursorUtils() {
@@ -31,19 +32,19 @@ public final class CursorUtils {
             String[] parts = decode.split("\\|", -1);
 
             if (parts.length != 2) {
-                throw new IllegalArgumentException();
+                throw new BusinessRuleException("Invalid cursor");
             }
 
             Instant createdAt = Instant.parse(parts[0]);
             Long id = Long.parseLong(parts[1]);
 
             if (id <= 0) {
-                throw new IllegalArgumentException();
+                throw new BusinessRuleException("Invalid cursor");
             }
 
             return new CursorDate(createdAt, id);
         } catch (RuntimeException ex) {
-            throw new IllegalArgumentException("Invalid cursor");
+            throw new BusinessRuleException("Invalid cursor");
         }
     }
 }

@@ -7,9 +7,12 @@ import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.JwtException;
 
 import org.springframework.transaction.annotation.Transactional;
+
+import com.supportticket.api.user.dto.request.UpdateUserRequest;
 import com.supportticket.api.user.dto.response.UserResponse;
 import com.supportticket.api.user.entity.Role;
 import com.supportticket.api.user.entity.User;
+import com.supportticket.api.user.mapper.UserMapper;
 import com.supportticket.api.user.repository.UserRepository;
 
 import org.springframework.security.authentication.AuthenticationManager;
@@ -47,11 +50,7 @@ public class AuthService {
     }
 
     public AuthResponse regsiter(RegisterRequest request) {
-        String email = request.email().trim().toLowerCase();
-
-        if (userRepo.existsByEmailIgnoreCase(email)) {
-            throw new DuplicateResourceException("This email alreayd exists!");
-        }
+        String email = userService.normalizeAndCheckEmail(request.email());
 
         User user = new User(
                 request.fullName(),
@@ -63,13 +62,11 @@ public class AuthService {
         return issueToken(UserPrincipal.from(created));
     }
 
-    @Transactional(noRollbackFor = InvalidTokenException.class)
     public AuthResponse refresh(String refreshToken) {
         User user = refreshTokenService.consume(refreshToken);
         return issueToken(UserPrincipal.from(user));
     }
 
-    @Transactional
     public void logout(String refreshToken, String authHeader) {
         refreshTokenService.revoke(refreshToken);
 
@@ -83,10 +80,6 @@ public class AuthService {
         } catch (JwtException | IllegalArgumentException e) {
             return;
         }
-    }
-
-    public UserResponse me(Long id) {
-        return userService.getById(id);
     }
 
     private AuthResponse issueToken(UserPrincipal user) {

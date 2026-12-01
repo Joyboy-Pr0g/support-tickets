@@ -4,5 +4,5 @@ public enum Role {
     CUSTOMER,
     AGENT,
     ADMIN,
-    SUB_AADMIN
+    SUB_ADMIN
 }

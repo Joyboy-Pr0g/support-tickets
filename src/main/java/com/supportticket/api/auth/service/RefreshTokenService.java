@@ -18,7 +18,7 @@ import com.supportticket.api.common.exception.InvalidTokenException;
 import com.supportticket.api.security.JwtProperties;
 import com.supportticket.api.user.entity.User;
 import com.supportticket.api.user.repository.UserRepository;
-
+import org.springframework.security.authentication.DisabledException;
 import lombok.RequiredArgsConstructor;
 
 @Service
@@ -51,8 +51,11 @@ public class RefreshTokenService {
         RefreshToken refreshToken = repository.findByTokenHash(hash(rawToken))
                 .orElseThrow(() -> new InvalidTokenException("Invalid refresh token"));
 
+        User user = refreshToken.getUser();
+        Long id = user.getId();
+
         if (refreshToken.isRevoked()) {
-            repository.revokeAllByUserId(refreshToken.getUser().getId());
+            repository.revokeAllByUserId(id);
             throw new InvalidTokenException("Invalid refresh token");
         }
 
@@ -60,12 +63,15 @@ public class RefreshTokenService {
             throw new InvalidTokenException("Refresh token expired");
         }
 
-        User user = refreshToken.getUser();
         if (!user.isEnabled()) {
-            throw new InvalidTokenException("Account is disabled");
+            throw new DisabledException("Account is disabled");
         }
 
-        refreshToken.revoke();
+        int updated = repository.revokeIfActive(refreshToken.getId());
+        if (updated == 0) {
+            repository.revokeAllByUserId(id);
+            throw new InvalidTokenException("Invalid refresh token");
+        }
         return user;
     }
 
