@@ -779,6 +779,20 @@ class UserTest {
         }
 
         @ParameterizedTest
+        @EnumSource(value = Role.class, names = {"ADMIN", "SUB_ADMIN"})
+        void cannotDeleteOwnAccountWhenIdIsOutsideLongCache(Role role) throws Exception {
+            long id = 1_000_000L;
+            jdbcTemplate.update("update users set id = ? where id = ?", id, actor(role).getId());
+            User me = userRepository.findById(id).orElseThrow();
+
+            send(delete("/api/users/{id}", id), me)
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.detail").value("ADMIN and SUB_ADMIN can not delete their own account"));
+
+            assertThat(userRepository.existsById(id)).isTrue();
+        }
+
+        @ParameterizedTest
         @CsvSource({"ADMIN, ADMIN", "SUB_ADMIN, ADMIN", "SUB_ADMIN, SUB_ADMIN"})
         void cannotDeleteEqualOrHigherRole(Role actor, Role target) throws Exception {
             User other = save("Other", "other@example.com", target);

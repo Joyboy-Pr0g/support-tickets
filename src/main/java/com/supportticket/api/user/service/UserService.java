@@ -73,14 +73,9 @@ public class UserService {
         var specification = UserSpecification.filter(request.search(), request.role(), request.enabled(), cursorId,
                 cursorCreatedAt);
 
-        var pagable = PageRequest.of(
-                0,
-                size + 1,
-                Sort.by(
-                        Sort.Order.desc("createdAt"),
-                        Sort.Order.desc("id")));
-
-        var users = userRepo.findAll(specification, pagable).getContent();
+        var users = userRepo.findBy(specification, q -> q.sortBy(Sort.by(
+                Sort.Order.desc("createdAt"),
+                Sort.Order.desc("id")))).limit(size + 1).all();
 
         boolean hasNext = users.size() > size;
 
