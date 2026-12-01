@@ -1,7 +1,7 @@
 # Support Ticket API
 
 ## Stack
-- Spring Boot 4, Java 25, Spring Security 7, Hibernate 7, PostgreSQL, Redis, Flyway
+- Spring Boot 4, Java 17, Spring Security 7, Hibernate 7, PostgreSQL, Redis, Flyway
 - Jackson 3: databind/core classes are `tools.jackson.*`, annotations stay `com.fasterxml.jackson.annotation`
 - JJWT is used for JWT (design note in docs/); it brings Jackson 2 transitively — never import `com.fasterxml.jackson.databind` in app code
 

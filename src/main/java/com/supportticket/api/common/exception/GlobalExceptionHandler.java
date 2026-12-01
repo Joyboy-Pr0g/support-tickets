@@ -69,17 +69,17 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
     @ExceptionHandler(DuplicateResourceException.class)
     public ProblemDetail handleDuplicate(DuplicateResourceException ex) {
         ProblemDetail pd = ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, ex.getMessage());
-        pd.setTitle("Confilect");
+        pd.setTitle("Conflict");
 
         return pd;
     }
 
     @ExceptionHandler(DataIntegrityViolationException.class)
     public ProblemDetail handleIntegrity(DataIntegrityViolationException ex) {
-        log.warn("Data Integrity violation: {}", ex.getMostSpecificCause(), ex.getMessage());
+        log.warn("Data Integrity violation: {} | {}", ex.getMostSpecificCause(), ex.getMessage());
         ProblemDetail pd = ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT,
                 "The request conflicts with existing data");
-        pd.setTitle("Confilect");
+        pd.setTitle("Conflict");
 
         return pd;
     }

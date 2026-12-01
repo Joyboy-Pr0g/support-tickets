@@ -19,6 +19,8 @@ import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 
 @RestController
 @RequestMapping("/api/users")
@@ -31,10 +33,10 @@ public class UserController {
     @PreAuthorize("hasAnyRole('ADMIN','SUB_ADMIN')")
     public ResponseEntity<CreatedUser> create(
             @AuthenticationPrincipal UserPrincipal me, @Valid @RequestBody CreateUserRequest request) {
-        CreatedUser createdUseruser = userService.create(request, me);
+        CreatedUser createdUser = userService.create(request, me);
 
         return ResponseEntity.created(URI.create("/api/users/" +
-                createdUseruser.user().id())).body(createdUseruser);
+                createdUser.user().id())).body(createdUser);
     }
 
     @GetMapping("/{id}")
@@ -66,7 +68,7 @@ public class UserController {
             @AuthenticationPrincipal UserPrincipal me,
             @PathVariable Long id,
             @Valid @RequestBody ChangeUserRoleRequest request) {
-        return userService.changeUserRole(me, request,id);
+        return userService.changeUserRole(me, request, id);
     }
 
     @DeleteMapping("/{id}")

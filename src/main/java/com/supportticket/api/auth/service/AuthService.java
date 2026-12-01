@@ -49,7 +49,7 @@ public class AuthService {
         return issueToken((UserPrincipal) auth.getPrincipal());
     }
 
-    public AuthResponse regsiter(RegisterRequest request) {
+    public AuthResponse register(RegisterRequest request) {
         String email = userService.normalizeAndCheckEmail(request.email());
 
         User user = new User(

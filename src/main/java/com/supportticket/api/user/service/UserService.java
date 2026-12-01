@@ -150,7 +150,7 @@ public class UserService {
     public String normalizeAndCheckEmail(String rawEmail) {
         String email = rawEmail.trim().toLowerCase();
         if (userRepo.existsByEmailIgnoreCase(email)) {
-            throw new DuplicateResourceException("This email alreayd exists!");
+            throw new DuplicateResourceException("This email already exists!");
         }
         return email;
     }

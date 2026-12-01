@@ -31,7 +31,7 @@ public class AuthController {
 
     @PostMapping("/register")
     public AuthResponse register(@Valid @RequestBody RegisterRequest request) {
-        return authService.regsiter(request);
+        return authService.register(request);
     }
 
     @PostMapping("/logout")
