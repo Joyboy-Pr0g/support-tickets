@@ -19,7 +19,6 @@ import com.supportticket.api.user.mapper.UserMapper;
 import com.supportticket.api.user.repository.UserRepository;
 import com.supportticket.api.user.specification.UserSpecification;
 import lombok.RequiredArgsConstructor;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;

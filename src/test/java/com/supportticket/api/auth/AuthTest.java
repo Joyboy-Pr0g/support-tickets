@@ -2,6 +2,9 @@ package com.supportticket.api.auth;
 
 import com.supportticket.api.auth.entity.RefreshToken;
 import com.supportticket.api.auth.repository.RefreshTokenRepository;
+import com.supportticket.api.auth.service.RefreshTokenService;
+import com.supportticket.api.common.exception.InvalidTokenException;
+import com.supportticket.api.security.JwtProperties;
 import com.supportticket.api.security.JwtService;
 import com.supportticket.api.security.TokenDenylistService;
 import com.supportticket.api.user.entity.Role;
@@ -31,6 +34,8 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -51,6 +56,7 @@ import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -60,7 +66,9 @@ import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.within;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -109,6 +117,7 @@ class AuthTest {
     @Autowired TokenDenylistService denylist;
     @Autowired StringRedisTemplate redisTemplate;
     @Autowired JdbcTemplate jdbcTemplate;
+    @Autowired PlatformTransactionManager transactionManager;
 
     private User ali;
 
@@ -364,11 +373,11 @@ class AuthTest {
 
         @ParameterizedTest
         @EnumSource(Role.class)
-        void everyRoleCanLogInAndTokenCarriesTheRole(Role role) throws Exception {
+        void everyRoleCanLogIn(Role role) throws Exception {
             ali.setRole(role);
             userRepository.saveAndFlush(ali);
 
-            assertThat(jwtService.parse(loggedIn().access()).get("role", String.class)).isEqualTo(role.name());
+            me(loggedIn().access()).andExpect(status().isOk()).andExpect(jsonPath("$.role").value(role.name()));
         }
 
         @Test
@@ -377,6 +386,7 @@ class AuthTest {
 
             assertThat(claims.getSubject()).isEqualTo(ali.getId().toString());
             assertThat(claims.getId()).isNotBlank();
+            assertThat(claims.get("role")).isNull();
             assertThat(Duration.between(claims.getIssuedAt().toInstant(), claims.getExpiration().toInstant()))
                     .isEqualTo(Duration.ofSeconds(900));
         }
@@ -582,14 +592,14 @@ class AuthTest {
         }
 
         @Test
-        void newAccessTokenCarriesTheCurrentRole() throws Exception {
+        void refreshedTokenUsesTheCurrentRole() throws Exception {
             String token = loggedIn().refresh();
             ali.setRole(Role.AGENT);
             userRepository.saveAndFlush(ali);
 
             Tokens tokens = tokens(refresh(token));
 
-            assertThat(jwtService.parse(tokens.access()).get("role", String.class)).isEqualTo("AGENT");
+            me(tokens.access()).andExpect(status().isOk()).andExpect(jsonPath("$.role").value("AGENT"));
         }
 
         @ParameterizedTest
@@ -598,6 +608,91 @@ class AuthTest {
             send("refresh", body)
                     .andExpect(status().isBadRequest())
                     .andExpect(jsonPath("$.errors.refreshToken").exists());
+        }
+    }
+
+    @Nested
+    class RevokeIfActive {
+
+        private final RefreshTokenRepository mockRepository = Mockito.mock(RefreshTokenRepository.class);
+        private final RefreshTokenService mockedService = new RefreshTokenService(
+                mockRepository, Mockito.mock(UserRepository.class), new JwtProperties(JWT_SECRET, 900, 7));
+
+        private int revokeIfActive(Long id) {
+            Integer updated = new TransactionTemplate(transactionManager)
+                    .execute(status -> refreshTokenRepository.revokeIfActive(id));
+            return updated;
+        }
+
+        private void storedActiveToken(int revokeIfActiveResult) {
+            User user = Mockito.mock(User.class);
+            Mockito.when(user.getId()).thenReturn(42L);
+            Mockito.when(user.isEnabled()).thenReturn(true);
+            RefreshToken token = Mockito.mock(RefreshToken.class);
+            Mockito.when(token.getId()).thenReturn(7L);
+            Mockito.when(token.getUser()).thenReturn(user);
+            Mockito.when(mockRepository.findByTokenHash(anyString())).thenReturn(Optional.of(token));
+            Mockito.when(mockRepository.revokeIfActive(7L)).thenReturn(revokeIfActiveResult);
+        }
+
+        @Test
+        void revokesAnActiveTokenExactlyOnce() throws Exception {
+            String raw = loggedIn().refresh();
+            Long id = stored(raw).getId();
+
+            assertThat(revokeIfActive(id)).isEqualTo(1);
+            assertThat(revokeIfActive(id)).isZero();
+            assertThat(stored(raw).isRevoked()).isTrue();
+        }
+
+        @Test
+        void leavesOtherTokensActive() throws Exception {
+            String first = loggedIn().refresh();
+            String second = loggedIn().refresh();
+
+            revokeIfActive(stored(first).getId());
+
+            assertThat(stored(second).isRevoked()).isFalse();
+        }
+
+        @Test
+        void returnsZeroForUnknownToken() {
+            assertThat(revokeIfActive(Long.MAX_VALUE)).isZero();
+        }
+
+        @Test
+        void consumeUsesTheConditionalUpdateAndReturnsTheUser() {
+            storedActiveToken(1);
+
+            User user = mockedService.consume("raw-token");
+
+            assertThat(user.getId()).isEqualTo(42L);
+            Mockito.verify(mockRepository).revokeIfActive(7L);
+            Mockito.verify(mockRepository, Mockito.never()).revokeAllByUserId(anyLong());
+        }
+
+        @Test
+        void consumeThatLosesTheRaceRevokesEverySessionAndRejects() {
+            storedActiveToken(0);
+
+            assertThatThrownBy(() -> mockedService.consume("raw-token"))
+                    .isInstanceOf(InvalidTokenException.class)
+                    .hasMessage("Invalid refresh token");
+
+            Mockito.verify(mockRepository).revokeAllByUserId(42L);
+        }
+
+        @Test
+        void tokenRevokedBetweenReadAndUpdateIsRejectedOverHttp() throws Exception {
+            Tokens tokens = loggedIn();
+            Tokens otherSession = loggedIn();
+            revokeIfActive(stored(tokens.refresh()).getId());
+
+            refresh(tokens.refresh())
+                    .andExpect(status().isUnauthorized())
+                    .andExpect(jsonPath("$.detail").value("Invalid refresh token"));
+
+            refresh(otherSession.refresh()).andExpect(status().isUnauthorized());
         }
     }
 
@@ -755,10 +850,12 @@ class AuthTest {
         }
 
         @Test
-        void tamperedPayloadIsRejected() throws Exception {
+        void tamperedSubjectIsRejected() throws Exception {
+            User admin = userRepository.saveAndFlush(new User("Admin", "admin@example.com", "hash", Role.ADMIN));
             String[] parts = loggedIn().access().split("\\.");
             String payload = new String(Base64.getUrlDecoder().decode(parts[1]), StandardCharsets.UTF_8);
-            String tampered = payload.replace("CUSTOMER", "ADMIN");
+            String tampered = payload.replace(
+                    "\"sub\":\"" + ali.getId() + "\"", "\"sub\":\"" + admin.getId() + "\"");
             assertThat(tampered).isNotEqualTo(payload);
             parts[1] = Base64.getUrlEncoder().withoutPadding()
                     .encodeToString(tampered.getBytes(StandardCharsets.UTF_8));

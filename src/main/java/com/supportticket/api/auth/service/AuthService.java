@@ -2,32 +2,21 @@ package com.supportticket.api.auth.service;
 
 import org.springframework.stereotype.Service;
 import com.supportticket.api.user.service.UserService;
-
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.JwtException;
-
-import org.springframework.transaction.annotation.Transactional;
-
-import com.supportticket.api.user.dto.request.UpdateUserRequest;
-import com.supportticket.api.user.dto.response.UserResponse;
 import com.supportticket.api.user.entity.Role;
 import com.supportticket.api.user.entity.User;
-import com.supportticket.api.user.mapper.UserMapper;
 import com.supportticket.api.user.repository.UserRepository;
-
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.crypto.password.PasswordEncoder;
-
 import com.supportticket.api.auth.dto.request.LoginRequest;
 import com.supportticket.api.auth.dto.request.RegisterRequest;
 import com.supportticket.api.auth.dto.response.AuthResponse;
 import com.supportticket.api.security.JwtService;
 import com.supportticket.api.security.TokenDenylistService;
 import com.supportticket.api.security.UserPrincipal;
-import com.supportticket.api.common.exception.DuplicateResourceException;
-import com.supportticket.api.common.exception.InvalidTokenException;
 import lombok.RequiredArgsConstructor;
 
 @Service
