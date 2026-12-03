@@ -74,7 +74,7 @@ public class UserService {
 
         var users = userRepo.findBy(specification, q -> q.sortBy(Sort.by(
                 Sort.Order.desc("createdAt"),
-                Sort.Order.desc("id")))).limit(size + 1).all();
+                Sort.Order.desc("id"))).limit(size + 1).all());
 
         boolean hasNext = users.size() > size;
 
@@ -122,8 +122,11 @@ public class UserService {
     }
 
     @Transactional
-    public UserResponse disable(long id) {
+    public UserResponse disable(UserPrincipal me, long id) {
         User user = findOrThrow(id);
+        if (!canChangeUserStatus(me, user)) {
+            throw new BusinessRuleException("SUB_ADMIN can not toggle their or other sub_admins account");
+        }
         if (!user.isEnabled()) {
             throw new BusinessRuleException("User is already disabled");
         }
@@ -135,8 +138,11 @@ public class UserService {
     }
 
     @Transactional
-    public UserResponse enable(long id) {
+    public UserResponse enable(UserPrincipal me, long id) {
         User user = findOrThrow(id);
+        if (!canChangeUserStatus(me, user)) {
+            throw new BusinessRuleException("SUB_ADMIN can not toggle their or other sub_admins account");
+        }
         if (user.isEnabled()) {
             throw new BusinessRuleException("User is already enabled");
         }
@@ -145,6 +151,16 @@ public class UserService {
         userRepo.flush();
 
         return userMapper.toResponse(user);
+    }
+
+    private boolean canChangeUserStatus(UserPrincipal me, User user) {
+        if (Objects.equals(user.getId(), me.getId())) {
+            return false;
+        }
+        if (me.getRole() == Role.SUB_ADMIN && (user.getRole() == Role.SUB_ADMIN || user.getRole() == Role.ADMIN)) {
+            return false;
+        }
+        return true;
     }
 
     private User findOrThrow(Long id) {

@@ -72,16 +72,14 @@ public class UserController {
 
     @PatchMapping("/{id}/disable")
     @PreAuthorize("hasAnyRole('ADMIN','SUB_ADMIN')")
-    public ResponseEntity<Void> disable(@PathVariable Long id) {
-        userService.disable(id);
-        return ResponseEntity.noContent().build();
+    public UserResponse disable(@AuthenticationPrincipal UserPrincipal me, @PathVariable Long id) {
+        return userService.disable(me, id);
     }
 
     @PatchMapping("/{id}/enable")
     @PreAuthorize("hasAnyRole('ADMIN','SUB_ADMIN')")
-    public ResponseEntity<Void> enable(@PathVariable Long id) {
-        userService.enable(id);
-        return ResponseEntity.noContent().build();
+    public UserResponse enable(@AuthenticationPrincipal UserPrincipal me, @PathVariable Long id) {
+        return userService.enable(me, id);
     }
 
 }
