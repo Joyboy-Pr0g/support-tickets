@@ -52,6 +52,7 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.request;
@@ -160,8 +161,9 @@ class UserTest {
                 "GET, /api/users/1",
                 "GET, /api/users/me",
                 "PUT, /api/users/me",
-                "PUT, /api/users/1/role",
-                "DELETE, /api/users/1"
+                "PATCH, /api/users/1/role",
+                "PATCH, /api/users/1/disable",
+                "PATCH, /api/users/1/enable"
         })
         void everyEndpointRequiresAuthentication(String method, String path) throws Exception {
             mockMvc.perform(request(HttpMethod.valueOf(method), path)
@@ -181,9 +183,11 @@ class UserTest {
                     .andExpect(jsonPath("$.title").value("Forbidden"));
             send(get("/api/users"), me).andExpect(status().isForbidden());
             send(get("/api/users/{id}", admin.getId()), me).andExpect(status().isForbidden());
-            send(delete("/api/users/{id}", admin.getId()), me).andExpect(status().isForbidden());
+            send(patch("/api/users/{id}/disable", customer.getId()), me).andExpect(status().isForbidden());
+            send(patch("/api/users/{id}/enable", customer.getId()), me).andExpect(status().isForbidden());
 
             assertThat(userRepository.count()).isEqualTo(4);
+            assertThat(reload(customer).isEnabled()).isTrue();
         }
 
         @Test
@@ -672,7 +676,7 @@ class UserTest {
         void followsRoleRules(Role actor, Role current, Role target, int expected) throws Exception {
             User other = save("Other", "other@example.com", current);
 
-            send(put("/api/users/{id}/role", other.getId()), actor(actor), Map.of("role", target))
+            send(patch("/api/users/{id}/role", other.getId()), actor(actor), Map.of("role", target))
                     .andExpect(status().is(expected));
 
             assertThat(reload(other).getRole()).isEqualTo(expected == 200 ? target : current);
@@ -683,7 +687,7 @@ class UserTest {
         void nonAdminsCannotChangeOtherUsersRole(Role role) throws Exception {
             User other = save("Other", "other@example.com", Role.CUSTOMER);
 
-            send(put("/api/users/{id}/role", other.getId()), actor(role), Map.of("role", "AGENT"))
+            send(patch("/api/users/{id}/role", other.getId()), actor(role), Map.of("role", "AGENT"))
                     .andExpect(status().isForbidden());
 
             assertThat(reload(other).getRole()).isEqualTo(Role.CUSTOMER);
@@ -691,14 +695,14 @@ class UserTest {
 
         @Test
         void unknownIdReturns404() throws Exception {
-            send(put("/api/users/{id}/role", Long.MAX_VALUE), admin, Map.of("role", "AGENT"))
+            send(patch("/api/users/{id}/role", Long.MAX_VALUE), admin, Map.of("role", "AGENT"))
                     .andExpect(status().isNotFound())
                     .andExpect(jsonPath("$.title").value("Resource not found"));
         }
 
         @Test
         void nonNumericIdReturns400() throws Exception {
-            send(put("/api/users/abc/role"), admin, Map.of("role", "AGENT"))
+            send(patch("/api/users/abc/role"), admin, Map.of("role", "AGENT"))
                     .andExpect(status().isBadRequest());
         }
 
@@ -710,7 +714,7 @@ class UserTest {
         void nonAdminsCannotChangeTheirOwnRole(Role current, Role target) throws Exception {
             User me = actor(current);
 
-            ResultActions result = send(put("/api/users/{id}/role", me.getId()), me, Map.of("role", target));
+            ResultActions result = send(patch("/api/users/{id}/role", me.getId()), me, Map.of("role", target));
 
             assertThat(reload(me).getRole()).isEqualTo(current);
             result.andExpect(status().isForbidden());
@@ -718,7 +722,7 @@ class UserTest {
 
         @Test
         void lastAdminCannotRemoveTheirOwnAdminRole() throws Exception {
-            send(put("/api/users/{id}/role", admin.getId()), admin, Map.of("role", "CUSTOMER"))
+            send(patch("/api/users/{id}/role", admin.getId()), admin, Map.of("role", "CUSTOMER"))
                     .andExpect(status().isBadRequest());
 
             assertThat(reload(admin).getRole()).isEqualTo(Role.ADMIN);
@@ -727,7 +731,7 @@ class UserTest {
         @ParameterizedTest
         @EnumSource(value = Role.class, names = {"ADMIN", "SUB_ADMIN"})
         void adminRoleCannotBeAssigned(Role role) throws Exception {
-            send(put("/api/users/{id}/role", customer.getId()), actor(role), Map.of("role", "ADMIN"))
+            send(patch("/api/users/{id}/role", customer.getId()), actor(role), Map.of("role", "ADMIN"))
                     .andExpect(status().isBadRequest())
                     .andExpect(jsonPath("$.errors.role").value("This role cannot be assigned"));
 
@@ -736,103 +740,176 @@ class UserTest {
 
         @Test
         void missingRoleIsRejected() throws Exception {
-            send(put("/api/users/{id}/role", customer.getId()), admin, "{}")
+            send(patch("/api/users/{id}/role", customer.getId()), admin, "{}")
                     .andExpect(status().isBadRequest())
                     .andExpect(jsonPath("$.errors.role").exists());
         }
 
         @Test
         void unknownRoleIsRejected() throws Exception {
-            send(put("/api/users/{id}/role", customer.getId()), admin, Map.of("role", "BOSS"))
+            send(patch("/api/users/{id}/role", customer.getId()), admin, Map.of("role", "BOSS"))
                     .andExpect(status().isBadRequest())
                     .andExpect(jsonPath("$.title").value("Malformed request"));
         }
     }
 
     @Nested
-    class Delete {
+    class Status {
+
+        private static final String CANNOT_TOGGLE = "SUB_ADMIN can not toggle their or other sub_admins account";
+
+        private ResultActions toggle(String action, Long id, User as) throws Exception {
+            return send(patch("/api/users/{id}/" + action, id), as);
+        }
+
+        private void setEnabled(User user, boolean enabled) {
+            user.setEnabled(enabled);
+            userRepository.saveAndFlush(user);
+        }
+
+        private long enabledCount() {
+            return userRepository.findAll().stream().filter(User::isEnabled).count();
+        }
 
         @ParameterizedTest
         @CsvSource({
                 "ADMIN, CUSTOMER", "ADMIN, AGENT", "ADMIN, SUB_ADMIN",
                 "SUB_ADMIN, CUSTOMER", "SUB_ADMIN, AGENT"
         })
-        void deletesOnlyTheTargetUser(Role actor, Role target) throws Exception {
+        void disablesOnlyTheTargetUser(Role actor, Role target) throws Exception {
             User user = actor(target);
 
-            send(delete("/api/users/{id}", user.getId()), actor(actor)).andExpect(status().isNoContent());
+            toggle("disable", user.getId(), actor(actor))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.id").value(user.getId()))
+                    .andExpect(jsonPath("$.enabled").value(false));
 
-            assertThat(userRepository.existsById(user.getId())).isFalse();
-            assertThat(userRepository.count()).isEqualTo(3);
+            assertThat(reload(user).isEnabled()).isFalse();
+            assertThat(enabledCount()).isEqualTo(3);
         }
 
         @ParameterizedTest
-        @EnumSource(value = Role.class, names = {"ADMIN", "SUB_ADMIN"})
-        void cannotDeleteOwnAccount(Role role) throws Exception {
+        @CsvSource({
+                "ADMIN, CUSTOMER", "ADMIN, AGENT", "ADMIN, SUB_ADMIN",
+                "SUB_ADMIN, CUSTOMER", "SUB_ADMIN, AGENT"
+        })
+        void enablesADisabledUser(Role actor, Role target) throws Exception {
+            User user = actor(target);
+            setEnabled(user, false);
+
+            toggle("enable", user.getId(), actor(actor))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.id").value(user.getId()))
+                    .andExpect(jsonPath("$.enabled").value(true));
+
+            assertThat(reload(user).isEnabled()).isTrue();
+            assertThat(enabledCount()).isEqualTo(4);
+        }
+
+        @ParameterizedTest
+        @CsvSource({"disable, ADMIN", "disable, SUB_ADMIN", "enable, ADMIN", "enable, SUB_ADMIN"})
+        void subAdminCannotChangeStatusOfAdminOrAnotherSubAdmin(String action, Role target) throws Exception {
+            User other = target == Role.ADMIN ? admin : save("Other Sub", "other-sub@example.com", Role.SUB_ADMIN);
+            boolean before = action.equals("disable");
+            setEnabled(other, before);
+
+            toggle(action, other.getId(), subAdmin)
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.title").value("Business rule violation"))
+                    .andExpect(jsonPath("$.detail").value(CANNOT_TOGGLE));
+
+            assertThat(reload(other).isEnabled()).isEqualTo(before);
+        }
+
+        @ParameterizedTest
+        @CsvSource({"disable, ADMIN", "disable, SUB_ADMIN", "enable, ADMIN", "enable, SUB_ADMIN"})
+        void cannotChangeOwnStatus(String action, Role role) throws Exception {
             User me = actor(role);
 
-            send(delete("/api/users/{id}", me.getId()), me)
+            toggle(action, me.getId(), me)
                     .andExpect(status().isBadRequest())
-                    .andExpect(jsonPath("$.detail").value("ADMIN and SUB_ADMIN can not delete their own account"));
+                    .andExpect(jsonPath("$.detail").value(CANNOT_TOGGLE));
 
-            assertThat(userRepository.existsById(me.getId())).isTrue();
+            assertThat(reload(me).isEnabled()).isTrue();
         }
 
         @ParameterizedTest
-        @EnumSource(value = Role.class, names = {"ADMIN", "SUB_ADMIN"})
-        void cannotDeleteOwnAccountWhenIdIsOutsideLongCache(Role role) throws Exception {
+        @CsvSource({"disable, ADMIN", "disable, SUB_ADMIN", "enable, ADMIN", "enable, SUB_ADMIN"})
+        void cannotChangeOwnStatusWhenIdIsOutsideLongCache(String action, Role role) throws Exception {
             long id = 1_000_000L;
             jdbcTemplate.update("update users set id = ? where id = ?", id, actor(role).getId());
             User me = userRepository.findById(id).orElseThrow();
 
-            send(delete("/api/users/{id}", id), me)
+            toggle(action, id, me)
                     .andExpect(status().isBadRequest())
-                    .andExpect(jsonPath("$.detail").value("ADMIN and SUB_ADMIN can not delete their own account"));
+                    .andExpect(jsonPath("$.detail").value(CANNOT_TOGGLE));
 
-            assertThat(userRepository.existsById(id)).isTrue();
+            assertThat(userRepository.findById(id).orElseThrow().isEnabled()).isTrue();
         }
 
         @ParameterizedTest
-        @CsvSource({"ADMIN, ADMIN", "SUB_ADMIN, ADMIN", "SUB_ADMIN, SUB_ADMIN"})
-        void cannotDeleteEqualOrHigherRole(Role actor, Role target) throws Exception {
-            User other = save("Other", "other@example.com", target);
+        @EnumSource(value = Role.class, names = {"ADMIN", "SUB_ADMIN"})
+        void disablingTwiceReturns400(Role actor) throws Exception {
+            toggle("disable", customer.getId(), actor(actor)).andExpect(status().isOk());
 
-            send(delete("/api/users/{id}", other.getId()), actor(actor))
+            toggle("disable", customer.getId(), actor(actor))
                     .andExpect(status().isBadRequest())
-                    .andExpect(jsonPath("$.title").value("Business rule violation"));
+                    .andExpect(jsonPath("$.detail").value("User is already disabled"));
 
-            assertThat(userRepository.existsById(other.getId())).isTrue();
+            assertThat(reload(customer).isEnabled()).isFalse();
+        }
+
+        @ParameterizedTest
+        @EnumSource(value = Role.class, names = {"ADMIN", "SUB_ADMIN"})
+        void enablingAnEnabledUserReturns400(Role actor) throws Exception {
+            toggle("enable", customer.getId(), actor(actor))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.detail").value("User is already enabled"));
+
+            assertThat(reload(customer).isEnabled()).isTrue();
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"disable", "enable"})
+        void unknownIdReturns404(String action) throws Exception {
+            toggle(action, Long.MAX_VALUE, admin)
+                    .andExpect(status().isNotFound())
+                    .andExpect(jsonPath("$.title").value("Resource not found"));
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"disable", "enable"})
+        void nonNumericIdReturns400(String action) throws Exception {
+            send(patch("/api/users/abc/" + action), admin).andExpect(status().isBadRequest());
         }
 
         @Test
-        void unknownIdReturns404() throws Exception {
-            send(delete("/api/users/{id}", Long.MAX_VALUE), admin).andExpect(status().isNotFound());
-        }
+        void disabledUserIsLockedOutUntilEnabledAgain() throws Exception {
+            String accessToken = bearer(customer);
+            String refreshToken = refreshTokenService.create(customer.getId());
 
-        @Test
-        void nonNumericIdReturns400() throws Exception {
-            send(delete("/api/users/abc"), admin).andExpect(status().isBadRequest());
-        }
+            toggle("disable", customer.getId(), admin).andExpect(status().isOk());
 
-        @Test
-        void deletingUserRemovesOnlyTheirRefreshTokens() throws Exception {
-            refreshTokenService.create(customer.getId());
-            refreshTokenService.create(customer.getId());
-            refreshTokenService.create(agent.getId());
-
-            send(delete("/api/users/{id}", customer.getId()), admin).andExpect(status().isNoContent());
-
-            assertThat(refreshTokenRepository.count()).isEqualTo(1);
-        }
-
-        @Test
-        void deletedUserCannotKeepUsingAccessToken() throws Exception {
-            String token = bearer(customer);
-            send(delete("/api/users/{id}", customer.getId()), admin).andExpect(status().isNoContent());
-
-            mockMvc.perform(get("/api/users/me").header("Authorization", token))
+            mockMvc.perform(get("/api/users/me").header("Authorization", accessToken))
                     .andExpect(status().isUnauthorized())
-                    .andExpect(jsonPath("$.detail").value("Invalid access token"));
+                    .andExpect(jsonPath("$.detail").value("Account is disabled"));
+            mockMvc.perform(post("/api/auth/refresh").contentType(MediaType.APPLICATION_JSON)
+                            .content(jsonMapper.writeValueAsString(Map.of("refreshToken", refreshToken))))
+                    .andExpect(status().isForbidden())
+                    .andExpect(jsonPath("$.detail").value("Account is disabled"));
+
+            toggle("enable", customer.getId(), admin).andExpect(status().isOk());
+
+            mockMvc.perform(get("/api/users/me").header("Authorization", accessToken))
+                    .andExpect(status().isOk());
+        }
+
+        @Test
+        void deleteEndpointNoLongerExists() throws Exception {
+            send(delete("/api/users/{id}", customer.getId()), admin)
+                    .andExpect(status().isMethodNotAllowed());
+
+            assertThat(userRepository.existsById(customer.getId())).isTrue();
         }
     }
 
