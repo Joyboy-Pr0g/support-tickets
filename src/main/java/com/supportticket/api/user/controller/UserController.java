@@ -62,7 +62,7 @@ public class UserController {
     }
 
     @PreAuthorize("hasAnyRole('ADMIN','SUB_ADMIN')")
-    @PutMapping("/{id}/role")
+    @PatchMapping("/{id}/role")
     public UserResponse changeUserRole(
             @AuthenticationPrincipal UserPrincipal me,
             @PathVariable Long id,
@@ -70,10 +70,17 @@ public class UserController {
         return userService.changeUserRole(me, request, id);
     }
 
-    @DeleteMapping("/{id}")
+    @PatchMapping("/{id}/disable")
     @PreAuthorize("hasAnyRole('ADMIN','SUB_ADMIN')")
-    public ResponseEntity<Void> delete(@AuthenticationPrincipal UserPrincipal me, @PathVariable Long id) {
-        userService.delete(id, me);
+    public ResponseEntity<Void> disable(@PathVariable Long id) {
+        userService.disable(id);
+        return ResponseEntity.noContent().build();
+    }
+
+    @PatchMapping("/{id}/enable")
+    @PreAuthorize("hasAnyRole('ADMIN','SUB_ADMIN')")
+    public ResponseEntity<Void> enable(@PathVariable Long id) {
+        userService.enable(id);
         return ResponseEntity.noContent().build();
     }
 

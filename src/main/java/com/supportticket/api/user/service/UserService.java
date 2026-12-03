@@ -122,19 +122,29 @@ public class UserService {
     }
 
     @Transactional
-    public void delete(Long id, UserPrincipal me) {
-        if (Objects.equals(id, me.getId())) {
-            throw new BusinessRuleException("ADMIN and SUB_ADMIN can not delete their own account");
-        }
+    public UserResponse disable(long id) {
         User user = findOrThrow(id);
-        if (user.getRole() == Role.ADMIN) {
-            throw new BusinessRuleException("Can not delete another admin");
+        if (!user.isEnabled()) {
+            throw new BusinessRuleException("User is already disabled");
         }
-        if (me.getRole() == Role.SUB_ADMIN && user.getRole() == Role.SUB_ADMIN) {
-            throw new BusinessRuleException("SUB_ADMIN Can not delete another SUB_ADMIN");
-        }
-        userRepo.deleteById(user.getId());
+        user.setEnabled(false);
 
+        userRepo.flush();
+
+        return userMapper.toResponse(user);
+    }
+
+    @Transactional
+    public UserResponse enable(long id) {
+        User user = findOrThrow(id);
+        if (user.isEnabled()) {
+            throw new BusinessRuleException("User is already enabled");
+        }
+        user.setEnabled(true);
+
+        userRepo.flush();
+
+        return userMapper.toResponse(user);
     }
 
     private User findOrThrow(Long id) {
