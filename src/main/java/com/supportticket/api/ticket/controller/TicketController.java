@@ -17,7 +17,7 @@ import com.supportticket.api.security.UserPrincipal;
 import com.supportticket.api.ticket.dto.request.AdminAssignRequest;
 import com.supportticket.api.ticket.dto.request.AdminTicketCreateRequest;
 import com.supportticket.api.ticket.dto.request.ChangeCategoryRequest;
-import com.supportticket.api.ticket.dto.request.ChangePriorityRerquest;
+import com.supportticket.api.ticket.dto.request.ChangePriorityRequest;
 import com.supportticket.api.ticket.dto.request.CreateTicketRequest;
 import com.supportticket.api.ticket.dto.response.AdminTicketResponse;
 import com.supportticket.api.ticket.dto.response.AgentTicketResponse;
@@ -38,7 +38,7 @@ public class TicketController {
     public ResponseEntity<CustomerTicketResponse> create(@AuthenticationPrincipal UserPrincipal me,
             @Valid @RequestBody CreateTicketRequest request) {
         CustomerTicketResponse created = service.create(me, request);
-        return ResponseEntity.created(URI.create("/api/tickets/" + created.id())).body(created);
+        return ResponseEntity.created(URI.create("/api/tickets/" + created.id() + "/customer")).body(created);
     }
 
     @PostMapping("/admin")
@@ -46,7 +46,7 @@ public class TicketController {
     public ResponseEntity<AdminTicketResponse> adminTicketCreate(@AuthenticationPrincipal UserPrincipal me,
             @Valid @RequestBody AdminTicketCreateRequest request) {
         AdminTicketResponse created = service.adminTicketCreate(me, request);
-        return ResponseEntity.created(URI.create("/api/ticket/" + created.id())).body(created);
+        return ResponseEntity.created(URI.create("/api/tickets/" + created.id() + "/customer")).body(created);
     }
 
     @PatchMapping("/{id}/assign")
@@ -110,15 +110,15 @@ public class TicketController {
     @PatchMapping("{id}/priority")
     @PreAuthorize("hasAnyRole('ADMIN','SUB_ADMIN')")
     public AdminTicketResponse changePriority(@AuthenticationPrincipal UserPrincipal me,
-            @PathVariable Long id, @Valid @RequestBody ChangePriorityRerquest rerquest) {
-        return service.changePriority(me, id, rerquest);
+            @PathVariable Long id, @Valid @RequestBody ChangePriorityRequest request) {
+        return service.changePriority(me, id, request);
     }
 
     @PatchMapping("{id}/category")
     @PreAuthorize("hasAnyRole('ADMIN','SUB_ADMIN')")
     public AdminTicketResponse changeCategory(@AuthenticationPrincipal UserPrincipal me,
-            @PathVariable Long id, @Valid @RequestBody ChangeCategoryRequest rerquest) {
-        return service.changeCategory(me, id, rerquest);
+            @PathVariable Long id, @Valid @RequestBody ChangeCategoryRequest request) {
+        return service.changeCategory(me, id, request);
     }
 
 }

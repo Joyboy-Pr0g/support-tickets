@@ -15,6 +15,10 @@ import org.springframework.web.context.request.WebRequest;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
+
+import com.supportticket.api.ticket.exception.TicketConflictException;
+import com.supportticket.api.ticket.exception.TicketLimitExceededException;
+
 import tools.jackson.databind.exc.InvalidFormatException;
 import java.util.Arrays;
 import java.util.stream.Collectors;
@@ -76,15 +80,8 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         return pd;
     }
 
-    @ExceptionHandler(TicketLimitExceededException.class)
-    public ProblemDetail handleTicketLimitExceeded(TicketLimitExceededException ex) {
-        ProblemDetail pd = ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, ex.getMessage());
-        pd.setTitle("Limit exceeded");
-        return pd;
-    }
-
-    @ExceptionHandler(TicketConflictException.class)
-    public ProblemDetail handleTicketConflict(TicketConflictException ex) {
+    @ExceptionHandler(ConflictException.class)
+    public ProblemDetail handleTicketConflict(ConflictException ex) {
         ProblemDetail pd = ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, ex.getMessage());
         pd.setTitle("Conflict");
         return pd;

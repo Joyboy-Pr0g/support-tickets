@@ -67,7 +67,7 @@ public class User {
         this.enabled = true;
     }
 
-    public void disAable() {
+    public void disaable() {
         if (!enabled) {
             throw new BusinessRuleException("User is already disabled");
         }

@@ -125,7 +125,7 @@ public class UserService {
     public UserResponse disable(UserPrincipal me, long id) {
         User user = findOrThrow(id);
         canChangeUserStatus(me, user);
-        user.disAable();
+        user.disaable();
         userRepo.flush();
 
         return userMapper.toResponse(user);

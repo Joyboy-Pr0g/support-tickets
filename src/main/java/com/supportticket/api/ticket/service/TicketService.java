@@ -7,14 +7,12 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import com.supportticket.api.common.exception.BusinessRuleException;
 import com.supportticket.api.common.exception.ResourceNotFoundException;
-import com.supportticket.api.common.exception.TicketConflictException;
-import com.supportticket.api.common.exception.TicketLimitExceededException;
 import com.supportticket.api.common.utils.NullChecker;
 import com.supportticket.api.security.UserPrincipal;
 import com.supportticket.api.ticket.dto.request.AdminAssignRequest;
 import com.supportticket.api.ticket.dto.request.AdminTicketCreateRequest;
 import com.supportticket.api.ticket.dto.request.ChangeCategoryRequest;
-import com.supportticket.api.ticket.dto.request.ChangePriorityRerquest;
+import com.supportticket.api.ticket.dto.request.ChangePriorityRequest;
 import com.supportticket.api.ticket.dto.request.CreateTicketRequest;
 import com.supportticket.api.ticket.dto.response.AdminTicketResponse;
 import com.supportticket.api.ticket.dto.response.AgentTicketResponse;
@@ -25,6 +23,8 @@ import com.supportticket.api.ticket.entity.TicketActionType;
 import com.supportticket.api.ticket.entity.TicketCategory;
 import com.supportticket.api.ticket.entity.TicketPriority;
 import com.supportticket.api.ticket.entity.TicketStatus;
+import com.supportticket.api.ticket.exception.TicketConflictException;
+import com.supportticket.api.ticket.exception.TicketLimitExceededException;
 import com.supportticket.api.ticket.mapper.TicketMapper;
 import com.supportticket.api.ticket.repository.TicketActionRepository;
 import com.supportticket.api.ticket.repository.TicketRepository;
@@ -62,7 +62,8 @@ public class TicketService {
 
     @Transactional
     public AdminTicketResponse adminTicketCreate(UserPrincipal me, AdminTicketCreateRequest request) {
-        User reporter = lockReporter(request.reporterId());
+        User reporter = userRepository.findById(request.reporterId())
+                .orElseThrow(() -> new ResourceNotFoundException("user not found"));
 
         Ticket newTicket = new Ticket(request.title().trim(), request.description().trim(),
                 request.priority(), request.category(), reporter);
@@ -80,7 +81,7 @@ public class TicketService {
         Ticket ticket = findOrThrow(id);
         checkVersion(ticket.getVersion(), request.version());
 
-        User assignee = findAssignee(request.assigneeId());
+        User assignee = findAssignee(me, request.assigneeId());
         String oldAssigneeId = ticket.getAssignee() != null ? ticket.getAssignee().getId().toString() : null;
         TicketStatus oldStatus = ticket.getStatus();
 
@@ -196,14 +197,14 @@ public class TicketService {
     }
 
     @Transactional
-    public AdminTicketResponse changePriority(UserPrincipal me, Long id, ChangePriorityRerquest request) {
+    public AdminTicketResponse changePriority(UserPrincipal me, Long id, ChangePriorityRequest request) {
         Ticket ticket = findOrThrow(id);
         checkVersion(ticket.getVersion(), request.version());
         TicketPriority oldValue = ticket.getPriority();
         User actedBy = userRepository.getReferenceById(me.getId());
         ticket.changePriority(request.priority());
 
-        createTicketAction(ticket, TicketActionType.STATUS_CHANGED, actedBy, NullChecker.namegOrNull(oldValue),
+        createTicketAction(ticket, TicketActionType.PRIORITY_CHANGED, actedBy, NullChecker.nameOrNull(oldValue),
                 ticket.getPriority().name());
 
         ticketRepository.flush();
@@ -218,8 +219,8 @@ public class TicketService {
         User actedBy = userRepository.getReferenceById(me.getId());
         ticket.changeCategory(request.category());
 
-        createTicketAction(ticket, TicketActionType.STATUS_CHANGED, actedBy, NullChecker.namegOrNull(oldValue),
-                ticket.getPriority().name());
+        createTicketAction(ticket, TicketActionType.CATEGORY_CHANGED, actedBy, NullChecker.nameOrNull(oldValue),
+                ticket.getCategory().name());
 
         ticketRepository.flush();
         return ticketMapper.toAdmin(ticket);
@@ -231,10 +232,10 @@ public class TicketService {
         }
     }
 
-    private void createTicketAction(Ticket ticket, TicketActionType action, User actedBy, String oldStatus,
+    private void createTicketAction(Ticket ticket, TicketActionType action, User actedBy, String oldValue,
             String newValue) {
-        ticketActionRepository.save(new TicketAction(ticket, TicketActionType.STATUS_CHANGED, actedBy,
-                oldStatus, newValue));
+        ticketActionRepository.save(new TicketAction(ticket, action, actedBy,
+            oldValue, newValue));
     }
 
     private Ticket findOrThrow(Long id) {
@@ -253,7 +254,7 @@ public class TicketService {
         return reporter;
     }
 
-    private User findAssignee(Long id) {
+    private User findAssignee(UserPrincipal me, Long id) {
         User assignee = userRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("User not found"));
         if (!assignee.isEnabled()) {
@@ -261,6 +262,12 @@ public class TicketService {
         }
         if (assignee.getRole() == Role.CUSTOMER) {
             throw new BusinessRuleException("Customers can not be assigned as agents");
+        }
+
+        if (me.getRole() == Role.SUB_ADMIN
+                && (assignee.getRole() == Role.ADMIN
+                        || (assignee.getRole() == Role.SUB_ADMIN && Objects.equals(assignee.getId(), me.getId())))) {
+            throw new BusinessRuleException("SUB_ADMIN can not assign ADMIN or another SUB_ADMIN");
         }
         return assignee;
     }

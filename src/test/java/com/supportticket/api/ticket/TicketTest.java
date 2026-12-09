@@ -997,6 +997,155 @@ class TicketTest {
         }
     }
 
+    private ResultActions changeField(String field, long ticketId, String value, Long version, User as)
+            throws Exception {
+        Map<String, Object> request = new HashMap<>();
+        request.put(field, value);
+        request.put("version", version);
+        return send(patch("/api/tickets/{id}/" + field, ticketId), as, request);
+    }
+
+    private void assertLastAction(long ticketId, String type, String from, String to, User by) {
+        List<Map<String, Object>> all = actions(ticketId);
+        Map<String, Object> last = all.get(all.size() - 1);
+        assertThat(last.get("action")).isEqualTo(type);
+        assertThat(last.get("old_value")).isEqualTo(from);
+        assertThat(last.get("new_value")).isEqualTo(to);
+        assertThat(actedBy(last)).isEqualTo(by.getId());
+    }
+
+    @Nested
+    class ChangePriority {
+
+        @Test
+        void staffChangePriorityAndEachChangeIsRecorded() throws Exception {
+            long id = createTicket(customer);
+
+            changeField("priority", id, "HIGH", 0L, admin)
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.priority").value("HIGH"))
+                    .andExpect(jsonPath("$.version").value(1));
+            assertLastAction(id, "PRIORITY_CHANGED", null, "HIGH", admin);
+
+            changeField("priority", id, "CRITICAL", 1L, subAdmin)
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.priority").value("CRITICAL"))
+                    .andExpect(jsonPath("$.version").value(2));
+            assertLastAction(id, "PRIORITY_CHANGED", "HIGH", "CRITICAL", subAdmin);
+
+            assertThat(jdbcTemplate.queryForObject("select priority from tickets where id = ?", String.class, id))
+                    .isEqualTo("CRITICAL");
+            assertThat(actions(id)).hasSize(3);
+        }
+
+        @Test
+        void staleVersionIsRejected() throws Exception {
+            long id = createTicket(customer);
+            changeField("priority", id, "HIGH", 0L, admin).andExpect(status().isOk());
+
+            changeField("priority", id, "LOW", 0L, subAdmin)
+                    .andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.detail").value("This ticket has been updated, refresh"));
+
+            assertThat(version(id)).isEqualTo(1);
+            assertThat(actions(id)).hasSize(2);
+        }
+
+        @Test
+        void unknownTicketIsNotFound() throws Exception {
+            changeField("priority", Long.MAX_VALUE, "HIGH", 0L, admin)
+                    .andExpect(status().isNotFound())
+                    .andExpect(jsonPath("$.detail").value("Ticket not found"));
+        }
+
+        @ParameterizedTest
+        @CsvSource(value = {"NULL, 0", "HIGH, NULL", "URGENT, 0"}, nullValues = "NULL")
+        void invalidRequestIsRejected(String priority, Long version) throws Exception {
+            long id = createTicket(customer);
+
+            changeField("priority", id, priority, version, admin).andExpect(status().isBadRequest());
+
+            assertThat(version(id)).isZero();
+            assertThat(actions(id)).hasSize(1);
+        }
+
+        @ParameterizedTest
+        @EnumSource(value = Role.class, names = {"CUSTOMER", "AGENT"})
+        void onlyStaffCanChangePriority(Role role) throws Exception {
+            long id = assignedTicket();
+
+            changeField("priority", id, "HIGH", 1L, actor(role)).andExpect(status().isForbidden());
+
+            assertThat(version(id)).isEqualTo(1);
+        }
+    }
+
+    @Nested
+    class ChangeCategory {
+
+        @Test
+        void staffChangeCategoryAndEachChangeIsRecorded() throws Exception {
+            long id = createTicket(customer);
+
+            changeField("category", id, "BILLING", 0L, admin)
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.category").value("BILLING"))
+                    .andExpect(jsonPath("$.version").value(1));
+            assertLastAction(id, "CATEGORY_CHANGED", null, "BILLING", admin);
+
+            changeField("category", id, "BUG", 1L, subAdmin)
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.category").value("BUG"))
+                    .andExpect(jsonPath("$.version").value(2));
+            assertLastAction(id, "CATEGORY_CHANGED", "BILLING", "BUG", subAdmin);
+
+            assertThat(jdbcTemplate.queryForObject("select category from tickets where id = ?", String.class, id))
+                    .isEqualTo("BUG");
+            assertThat(actions(id)).hasSize(3);
+        }
+
+        @Test
+        void staleVersionIsRejected() throws Exception {
+            long id = createTicket(customer);
+            changeField("category", id, "BILLING", 0L, admin).andExpect(status().isOk());
+
+            changeField("category", id, "ACCOUNT", 0L, subAdmin)
+                    .andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.detail").value("This ticket has been updated, refresh"));
+
+            assertThat(version(id)).isEqualTo(1);
+            assertThat(actions(id)).hasSize(2);
+        }
+
+        @Test
+        void unknownTicketIsNotFound() throws Exception {
+            changeField("category", Long.MAX_VALUE, "BILLING", 0L, admin)
+                    .andExpect(status().isNotFound())
+                    .andExpect(jsonPath("$.detail").value("Ticket not found"));
+        }
+
+        @ParameterizedTest
+        @CsvSource(value = {"NULL, 0", "BILLING, NULL", "SHIPPING, 0"}, nullValues = "NULL")
+        void invalidRequestIsRejected(String category, Long version) throws Exception {
+            long id = createTicket(customer);
+
+            changeField("category", id, category, version, admin).andExpect(status().isBadRequest());
+
+            assertThat(version(id)).isZero();
+            assertThat(actions(id)).hasSize(1);
+        }
+
+        @ParameterizedTest
+        @EnumSource(value = Role.class, names = {"CUSTOMER", "AGENT"})
+        void onlyStaffCanChangeCategory(Role role) throws Exception {
+            long id = assignedTicket();
+
+            changeField("category", id, "BILLING", 1L, actor(role)).andExpect(status().isForbidden());
+
+            assertThat(version(id)).isEqualTo(1);
+        }
+    }
+
     @Nested
     class AccessControl {
 
@@ -1060,7 +1209,7 @@ class TicketTest {
                 "GET, /api/tickets/1/admin", "GET, /api/tickets/1/agent", "GET, /api/tickets/1/customer",
                 "PATCH, /api/tickets/1/resolve", "PATCH, /api/tickets/1/close/admin",
                 "PATCH, /api/tickets/1/close/customer", "PATCH, /api/tickets/1/reject-resolve",
-                "PATCH, /api/tickets/1/reopen"
+                "PATCH, /api/tickets/1/reopen", "PATCH, /api/tickets/1/priority", "PATCH, /api/tickets/1/category"
         })
         void everyEndpointRequiresAuthentication(String method, String path) throws Exception {
             mockMvc.perform(request(HttpMethod.valueOf(method), path)

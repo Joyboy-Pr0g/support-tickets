@@ -4,7 +4,7 @@ public final class NullChecker {
     private NullChecker() {
     }
 
-    public static String namegOrNull(Enum<?> value) {
+    public static String nameOrNull(Enum<?> value) {
         return value != null ? value.name() : null;
     }
 }

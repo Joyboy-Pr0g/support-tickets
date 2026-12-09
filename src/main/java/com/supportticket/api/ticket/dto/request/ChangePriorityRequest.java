@@ -4,7 +4,7 @@ import com.supportticket.api.ticket.entity.TicketPriority;
 
 import jakarta.validation.constraints.NotNull;
 
-public record ChangePriorityRerquest(
+public record ChangePriorityRequest(
         @NotNull TicketPriority priority,
         @NotNull Long version) {
 }

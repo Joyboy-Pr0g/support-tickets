@@ -19,7 +19,15 @@ public interface UserRepository extends JpaRepository<User, Long>, JpaSpecificat
 
     boolean existsByRole(Role role);
 
+    @Query(value = "SELECT set_config('lock_timeout', '5s', true)", nativeQuery = true)
+    String setLocalLockTimeout();
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT u FROM User u WHERE u.id = :id")
-    Optional<User> findByIdForUpdate(@Param("id") Long id);
+    Optional<User> lockById(@Param("id") Long id);
+
+    default Optional<User> findByIdForUpdate(Long id) {
+        setLocalLockTimeout();
+        return lockById(id);
+    }
 }

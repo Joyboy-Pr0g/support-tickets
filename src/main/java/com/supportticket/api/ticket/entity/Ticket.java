@@ -149,14 +149,35 @@ public class Ticket {
         if (status != TicketStatus.RESOLVED) {
             throw new BusinessRuleException("Only resolved tickets can be rejected");
         }
+
+        if (assignee == null || !assignee.isEnabled()) {
+            this.status = TicketStatus.OPEN;
+            this.assignee = null;
+        }
         this.status = TicketStatus.ASSIGNED;
     }
 
-    public void changePriority(TicketPriority priority) {
-        this.priority = priority;
+    public void changePriority(TicketPriority newPriority) {
+        if (this.priority == newPriority) {
+            throw new BusinessRuleException("Ticket priority is already: " + this.priority);
+        }
+
+        if (this.status == TicketStatus.CLOSED || this.status == TicketStatus.RESOLVED) {
+            throw new BusinessRuleException("Can not change ClOSED or RESOLVED Ticket priority");
+        }
+
+        this.priority = newPriority;
     }
 
-    public void changeCategory(TicketCategory category) {
-        this.category = category;
+    public void changeCategory(TicketCategory newCategory) {
+        if (this.category == newCategory) {
+            throw new BusinessRuleException("Ticket category is already: " + this.category);
+        }
+
+        if (this.status == TicketStatus.CLOSED || this.status == TicketStatus.RESOLVED) {
+            throw new BusinessRuleException("Can not change ClOSED or RESOLVED Ticket category");
+        }
+
+        this.category = newCategory;
     }
 }
