@@ -125,11 +125,7 @@ public class UserService {
     public UserResponse disable(UserPrincipal me, long id) {
         User user = findOrThrow(id);
         canChangeUserStatus(me, user);
-        if (!user.isEnabled()) {
-            throw new BusinessRuleException("User is already disabled");
-        }
-        user.setEnabled(false);
-
+        user.disAable();
         userRepo.flush();
 
         return userMapper.toResponse(user);
@@ -139,10 +135,7 @@ public class UserService {
     public UserResponse enable(UserPrincipal me, long id) {
         User user = findOrThrow(id);
         canChangeUserStatus(me, user);
-        if (user.isEnabled()) {
-            throw new BusinessRuleException("User is already enabled");
-        }
-        user.setEnabled(true);
+        user.enable();
 
         userRepo.flush();
 
@@ -151,7 +144,7 @@ public class UserService {
 
     private void canChangeUserStatus(UserPrincipal me, User user) {
         if (Objects.equals(user.getId(), me.getId())) {
-            throw new BusinessRuleException("ِADMIN and SUB_ADMIN can not toggle their own account");
+            throw new BusinessRuleException("ADMIN and SUB_ADMIN can not toggle their own account");
         }
         if (me.getRole() == Role.SUB_ADMIN && (user.getRole() == Role.SUB_ADMIN || user.getRole() == Role.ADMIN)) {
             throw new BusinessRuleException("SUB_ADMIN can not toggle other ADMIN or SUB_ADMINs account");

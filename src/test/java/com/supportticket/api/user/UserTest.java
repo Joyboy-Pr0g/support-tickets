@@ -756,7 +756,8 @@ class UserTest {
     @Nested
     class Status {
 
-        private static final String CANNOT_TOGGLE = "SUB_ADMIN can not toggle their or other sub_admins account";
+        private static final String CANNOT_TOGGLE_SELF = "ADMIN and SUB_ADMIN can not toggle their own account";
+        private static final String CANNOT_TOGGLE_STAFF = "SUB_ADMIN can not toggle other ADMIN or SUB_ADMINs account";
 
         private ResultActions toggle(String action, Long id, User as) throws Exception {
             return send(patch("/api/users/{id}/" + action, id), as);
@@ -816,7 +817,7 @@ class UserTest {
             toggle(action, other.getId(), subAdmin)
                     .andExpect(status().isBadRequest())
                     .andExpect(jsonPath("$.title").value("Business rule violation"))
-                    .andExpect(jsonPath("$.detail").value(CANNOT_TOGGLE));
+                    .andExpect(jsonPath("$.detail").value(CANNOT_TOGGLE_STAFF));
 
             assertThat(reload(other).isEnabled()).isEqualTo(before);
         }
@@ -828,7 +829,7 @@ class UserTest {
 
             toggle(action, me.getId(), me)
                     .andExpect(status().isBadRequest())
-                    .andExpect(jsonPath("$.detail").value(CANNOT_TOGGLE));
+                    .andExpect(jsonPath("$.detail").value(CANNOT_TOGGLE_SELF));
 
             assertThat(reload(me).isEnabled()).isTrue();
         }
@@ -842,7 +843,7 @@ class UserTest {
 
             toggle(action, id, me)
                     .andExpect(status().isBadRequest())
-                    .andExpect(jsonPath("$.detail").value(CANNOT_TOGGLE));
+                    .andExpect(jsonPath("$.detail").value(CANNOT_TOGGLE_SELF));
 
             assertThat(userRepository.findById(id).orElseThrow().isEnabled()).isTrue();
         }

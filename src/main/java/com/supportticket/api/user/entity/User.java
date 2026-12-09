@@ -9,6 +9,8 @@ import org.springframework.data.annotation.CreatedDate;
 import org.springframework.data.annotation.LastModifiedDate;
 import org.springframework.data.jpa.domain.support.AuditingEntityListener;
 
+import com.supportticket.api.common.exception.BusinessRuleException;
+
 import java.time.Instant;
 
 @Entity
@@ -56,6 +58,20 @@ public class User {
         this.email = email;
         this.passwordHash = passwordHash;
         this.role = role;
+    }
+
+    public void enable() {
+        if (enabled) {
+            throw new BusinessRuleException("User is already enabled");
+        }
+        this.enabled = true;
+    }
+
+    public void disAable() {
+        if (!enabled) {
+            throw new BusinessRuleException("User is already disabled");
+        }
+        this.enabled = false;
     }
 
 }
