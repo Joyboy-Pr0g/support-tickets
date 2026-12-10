@@ -1,19 +1,30 @@
 package com.supportticket.api.ticket.service;
 
 import java.util.EnumSet;
+import java.util.List;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.Function;
+
+import org.springframework.data.domain.Sort;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import com.supportticket.api.common.exception.BusinessRuleException;
 import com.supportticket.api.common.exception.ResourceNotFoundException;
+import com.supportticket.api.common.request.CursorRequest;
+import com.supportticket.api.common.response.PageResponse;
+import com.supportticket.api.common.utils.CursorUtils;
 import com.supportticket.api.common.utils.NullChecker;
 import com.supportticket.api.security.UserPrincipal;
 import com.supportticket.api.ticket.dto.request.AdminAssignRequest;
 import com.supportticket.api.ticket.dto.request.AdminTicketCreateRequest;
+import com.supportticket.api.ticket.dto.request.AdminTicketFilter;
+import com.supportticket.api.ticket.dto.request.AgentTicketFilter;
 import com.supportticket.api.ticket.dto.request.ChangeCategoryRequest;
 import com.supportticket.api.ticket.dto.request.ChangePriorityRequest;
 import com.supportticket.api.ticket.dto.request.CreateTicketRequest;
+import com.supportticket.api.ticket.dto.request.CustomerTicketFilter;
 import com.supportticket.api.ticket.dto.response.AdminTicketResponse;
 import com.supportticket.api.ticket.dto.response.AgentTicketResponse;
 import com.supportticket.api.ticket.dto.response.CustomerTicketResponse;
@@ -28,6 +39,7 @@ import com.supportticket.api.ticket.exception.TicketLimitExceededException;
 import com.supportticket.api.ticket.mapper.TicketMapper;
 import com.supportticket.api.ticket.repository.TicketActionRepository;
 import com.supportticket.api.ticket.repository.TicketRepository;
+import com.supportticket.api.ticket.specification.TicketSpecification;
 import com.supportticket.api.user.entity.Role;
 import com.supportticket.api.user.entity.User;
 import com.supportticket.api.user.repository.UserRepository;
@@ -226,6 +238,47 @@ public class TicketService {
         return ticketMapper.toAdmin(ticket);
     }
 
+    public PageResponse<CustomerTicketResponse> listForCustomer(UserPrincipal me, CustomerTicketFilter filter) {
+        return list(TicketSpecification.forCustomer(me.getId(), filter), ticketMapper::toCustomer, filter);
+    }
+
+    public PageResponse<AgentTicketResponse> listForAgent(UserPrincipal me, AgentTicketFilter filter) {
+        return list(TicketSpecification.forAgent(me.getId(), filter), ticketMapper::toAgent, filter);
+    }
+
+    public PageResponse<AdminTicketResponse> listForAdmin(AdminTicketFilter filter) {
+        return list(TicketSpecification.forAdmin(filter), ticketMapper::toAdmin, filter);
+    }
+
+    private <T> PageResponse<T> list(Specification<Ticket> scope, Function<Ticket, T> mapper, CursorRequest request) {
+        int size = request.size() != null ? request.size() : 20;
+        CursorUtils.CursorDate cursorDate = CursorUtils.decode(request.cursor());
+
+        var specification = TicketSpecification.allOf(scope, TicketSpecification.before(cursorDate));
+
+        var tickets = ticketRepository.findBy(specification, q -> q.sortBy(
+                Sort.by(
+                        Sort.Order.desc("createdAt"),
+                        Sort.Order.desc("id")))
+                .limit(size + 1).all());
+
+        boolean hasNext = tickets.size() > size;
+        if (hasNext) {
+            tickets = tickets.subList(0, size);
+        }
+
+        String nextCursor = null;
+        if (hasNext && !tickets.isEmpty()) {
+            Ticket lasTicket = tickets.get(tickets.size() - 1);
+            nextCursor = CursorUtils.encode(lasTicket.getCreatedAt(), lasTicket.getId());
+        }
+
+        List<T> content = tickets.stream().map(mapper).toList();
+
+        return new PageResponse<>(content, nextCursor, hasNext);
+
+    }
+
     private void checkVersion(Long ticketVersion, Long requestVersion) {
         if (!Objects.equals(ticketVersion, requestVersion)) {
             throw new TicketConflictException("This ticket has been updated, refresh");
@@ -235,7 +288,7 @@ public class TicketService {
     private void createTicketAction(Ticket ticket, TicketActionType action, User actedBy, String oldValue,
             String newValue) {
         ticketActionRepository.save(new TicketAction(ticket, action, actedBy,
-            oldValue, newValue));
+                oldValue, newValue));
     }
 
     private Ticket findOrThrow(Long id) {
@@ -266,7 +319,7 @@ public class TicketService {
 
         if (me.getRole() == Role.SUB_ADMIN
                 && (assignee.getRole() == Role.ADMIN
-                        || (assignee.getRole() == Role.SUB_ADMIN && Objects.equals(assignee.getId(), me.getId())))) {
+                        || (assignee.getRole() == Role.SUB_ADMIN && !Objects.equals(assignee.getId(), me.getId())))) {
             throw new BusinessRuleException("SUB_ADMIN can not assign ADMIN or another SUB_ADMIN");
         }
         return assignee;

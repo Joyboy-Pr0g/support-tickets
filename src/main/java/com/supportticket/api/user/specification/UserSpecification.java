@@ -1,6 +1,7 @@
 package com.supportticket.api.user.specification;
 
 import com.supportticket.api.user.entity.User;
+import com.supportticket.api.common.utils.LikeUtil;
 import com.supportticket.api.user.entity.Role;
 import org.springframework.data.jpa.domain.Specification;
 
@@ -19,7 +20,7 @@ public class UserSpecification {
 
             if (search != null && !search.isBlank()) {
 
-                String pattern = "%" + escapeLike(search.trim().toLowerCase()) + "%";
+                String pattern = "%" + LikeUtil.escapeLike(search.trim().toLowerCase()) + "%";
 
                 predicates = cb.and(
                         predicates,
@@ -52,10 +53,6 @@ public class UserSpecification {
 
             return predicates;
         };
-    }
-
-    private static  String escapeLike(String value) {
-        return value.replace("!", "!!").replace("%", "!%").replace("_", "!_");
     }
 
 }

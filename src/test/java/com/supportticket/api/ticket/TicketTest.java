@@ -34,8 +34,11 @@ import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
 
 import java.nio.charset.StandardCharsets;
+import java.sql.Timestamp;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -678,6 +681,57 @@ class TicketTest {
                     .andExpect(jsonPath("$.detail").value("Ticket not found"));
         }
 
+        @Test
+        void subAdminCanAssignThemselves() throws Exception {
+            long id = createTicket(customer);
+
+            assign(id, subAdmin.getId(), 0, subAdmin)
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.status").value("ASSIGNED"))
+                    .andExpect(jsonPath("$.assignee.id").value(subAdmin.getId()));
+
+            assertThat(assigneeOf(id)).isEqualTo(subAdmin.getId());
+            assertThat(actedBy(actions(id).get(1))).isEqualTo(subAdmin.getId());
+        }
+
+        @Test
+        void subAdminWithHighIdCanAssignThemselves() throws Exception {
+            jdbcTemplate.update("update users set id = 1000000 where id = ?", subAdmin.getId());
+            User highIdSubAdmin = userRepository.findById(1_000_000L).orElseThrow();
+            long id = createTicket(customer);
+
+            assign(id, 1_000_000L, 0, highIdSubAdmin).andExpect(status().isOk());
+
+            assertThat(assigneeOf(id)).isEqualTo(1_000_000L);
+        }
+
+        @Test
+        void subAdminCannotAssignAnotherSubAdmin() throws Exception {
+            User otherSubAdmin = save("Other Sub Admin", "other-sub@example.com", Role.SUB_ADMIN);
+            long id = createTicket(customer);
+
+            assign(id, otherSubAdmin.getId(), 0, subAdmin)
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.detail").value("SUB_ADMIN can not assign ADMIN or another SUB_ADMIN"));
+
+            assertThat(assigneeOf(id)).isNull();
+            assertThat(version(id)).isZero();
+            assertThat(actions(id)).hasSize(1);
+        }
+
+        @Test
+        void subAdminCannotAssignAdmin() throws Exception {
+            long id = createTicket(customer);
+
+            assign(id, admin.getId(), 0, subAdmin)
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.detail").value("SUB_ADMIN can not assign ADMIN or another SUB_ADMIN"));
+
+            assertThat(assigneeOf(id)).isNull();
+            assertThat(version(id)).isZero();
+            assertThat(actions(id)).hasSize(1);
+        }
+
         @ParameterizedTest
         @ValueSource(strings = {"version", "assigneeId"})
         void requiredFieldIsMissing(String field) throws Exception {
@@ -1147,6 +1201,316 @@ class TicketTest {
     }
 
     @Nested
+    class ListTickets {
+
+        private static final String CUSTOMER_LIST = "/api/tickets";
+        private static final String AGENT_LIST = "/api/tickets/agent/tickets";
+        private static final String ADMIN_LIST = "/api/tickets/admin/tickets";
+        private static final Instant T = Instant.parse("2026-01-01T10:00:00.123456Z");
+
+        private long insert(User reporter, User assignee, String title, TicketStatus status,
+                String priority, String category, Instant createdAt) {
+            return jdbcTemplate.queryForObject("""
+                    insert into tickets (title, description, reporter_id, assignee_id, status, priority, category,
+                                         ai_status, created_at, updated_at)
+                    values (?, 'Details', ?, ?, ?, ?, ?, 'PENDING', ?, ?)
+                    returning id
+                    """, Long.class, title, reporter.getId(), assignee == null ? null : assignee.getId(),
+                    status.name(), priority, category, Timestamp.from(createdAt), Timestamp.from(createdAt));
+        }
+
+        private long insert(User reporter, String title) {
+            return insert(reporter, null, title, TicketStatus.OPEN, null, null, T);
+        }
+
+        private ResultActions list(String path, User as, String... params) throws Exception {
+            MockHttpServletRequestBuilder builder = get(path);
+            for (int i = 0; i < params.length; i += 2) {
+                builder.param(params[i], params[i + 1]);
+            }
+            return send(builder, as);
+        }
+
+        private List<Long> newestFirst(List<Long> ids) {
+            List<Long> copy = new ArrayList<>(ids);
+            Collections.reverse(copy);
+            return copy;
+        }
+
+        private List<Long> ids(ResultActions result) throws Exception {
+            List<Long> ids = new ArrayList<>();
+            body(result.andExpect(status().isOk())).get("content").forEach(node -> ids.add(node.get("id").asLong()));
+            return ids;
+        }
+
+        private List<Long> walk(String path, User as, String... filters) throws Exception {
+            List<Long> seen = new ArrayList<>();
+            String cursor = null;
+            for (int page = 0; page < 50; page++) {
+                List<String> params = new ArrayList<>(List.of(filters));
+                params.addAll(List.of("size", "10"));
+                if (cursor != null) {
+                    params.addAll(List.of("cursor", cursor));
+                }
+                JsonNode body = body(list(path, as, params.toArray(String[]::new)).andExpect(status().isOk()));
+                body.get("content").forEach(node -> seen.add(node.get("id").asLong()));
+                boolean hasNext = body.get("hasNext").asBoolean();
+                assertThat(body.get("content").size()).isLessThanOrEqualTo(10);
+                if (!hasNext) {
+                    assertThat(body.get("nextCursor").isNull()).isTrue();
+                    return seen;
+                }
+                assertThat(body.get("content").size()).isEqualTo(10);
+                cursor = body.get("nextCursor").asString();
+            }
+            throw new AssertionError("Cursor never reached the last page");
+        }
+
+        @Test
+        void customerSeesOnlyOwnTicketsEvenWhenAskingForOthers() throws Exception {
+            long mine = insert(customer, "Mine");
+            long theirs = insert(otherCustomer, "Theirs");
+
+            assertThat(ids(list(CUSTOMER_LIST, customer))).containsExactly(mine);
+            assertThat(ids(list(CUSTOMER_LIST, customer, "reporterId", otherCustomer.getId().toString())))
+                    .containsExactly(mine);
+            assertThat(ids(list(CUSTOMER_LIST, customer, "assigneeId", agent.getId().toString())))
+                    .containsExactly(mine);
+            assertThat(ids(list(CUSTOMER_LIST, customer, "search", "Theirs"))).isEmpty();
+            assertThat(ids(list(CUSTOMER_LIST, otherCustomer))).containsExactly(theirs);
+        }
+
+        @Test
+        void agentSeesOnlyAssignedTicketsEvenWhenAskingForOthers() throws Exception {
+            long mine = insert(customer, agent, "Mine", TicketStatus.ASSIGNED, null, null, T);
+            long theirs = insert(customer, otherAgent, "Theirs", TicketStatus.ASSIGNED, null, null, T);
+            insert(customer, "Unassigned");
+
+            assertThat(ids(list(AGENT_LIST, agent))).containsExactly(mine);
+            assertThat(ids(list(AGENT_LIST, agent, "assigneeId", otherAgent.getId().toString())))
+                    .containsExactly(mine);
+            assertThat(ids(list(AGENT_LIST, agent, "reporterId", customer.getId().toString())))
+                    .containsExactly(mine);
+            assertThat(ids(list(AGENT_LIST, agent, "search", "Theirs"))).isEmpty();
+            assertThat(ids(list(AGENT_LIST, otherAgent))).containsExactly(theirs);
+        }
+
+        @ParameterizedTest
+        @EnumSource(value = Role.class, names = {"ADMIN", "SUB_ADMIN"})
+        void staffSeeEveryTicket(Role role) throws Exception {
+            insert(customer, "One");
+            insert(otherCustomer, "Two");
+            insert(customer, agent, "Three", TicketStatus.ASSIGNED, null, null, T);
+
+            assertThat(ids(list(ADMIN_LIST, actor(role)))).hasSize(3);
+        }
+
+        @Test
+        void listEndpointsAreRoleScoped() throws Exception {
+            list(CUSTOMER_LIST, agent).andExpect(status().isForbidden());
+            list(CUSTOMER_LIST, admin).andExpect(status().isForbidden());
+            list(AGENT_LIST, customer).andExpect(status().isForbidden());
+            list(AGENT_LIST, admin).andExpect(status().isForbidden());
+            list(ADMIN_LIST, customer).andExpect(status().isForbidden());
+            list(ADMIN_LIST, agent).andExpect(status().isForbidden());
+        }
+
+        @Test
+        void adminFiltersCombineWithAnd() throws Exception {
+            long match = insert(customer, agent, "Card declined", TicketStatus.ASSIGNED, "HIGH", "BILLING", T);
+            insert(customer, agent, "Card declined", TicketStatus.ASSIGNED, "LOW", "BILLING", T);
+            insert(customer, agent, "Card declined", TicketStatus.OPEN, "HIGH", "BILLING", T);
+            insert(customer, agent, "Card declined", TicketStatus.ASSIGNED, "HIGH", "BUG", T);
+            insert(customer, otherAgent, "Card declined", TicketStatus.ASSIGNED, "HIGH", "BILLING", T);
+            insert(otherCustomer, agent, "Card declined", TicketStatus.ASSIGNED, "HIGH", "BILLING", T);
+            insert(customer, agent, "Something else", TicketStatus.ASSIGNED, "HIGH", "BILLING", T);
+
+            assertThat(ids(list(ADMIN_LIST, admin,
+                    "status", "ASSIGNED", "priority", "HIGH", "category", "BILLING",
+                    "assigneeId", agent.getId().toString(), "reporterId", customer.getId().toString(),
+                    "search", "card", "aiStatus", "PENDING")))
+                    .containsExactly(match);
+            assertThat(ids(list(ADMIN_LIST, admin, "status", "ASSIGNED", "priority", "HIGH"))).hasSize(5);
+            assertThat(ids(list(ADMIN_LIST, admin, "status", "ASSIGNED", "aiStatus", "FAILED"))).isEmpty();
+        }
+
+        @Test
+        void agentAndCustomerFiltersCombineWithAnd() throws Exception {
+            long match = insert(customer, agent, "Printer jam", TicketStatus.ASSIGNED, "HIGH", "BUG", T);
+            insert(customer, agent, "Printer jam", TicketStatus.ASSIGNED, "LOW", "BUG", T);
+            insert(customer, agent, "Printer jam", TicketStatus.RESOLVED, "HIGH", "BUG", T);
+            insert(customer, agent, "Other thing", TicketStatus.ASSIGNED, "HIGH", "BUG", T);
+
+            assertThat(ids(list(AGENT_LIST, agent,
+                    "status", "ASSIGNED", "priority", "HIGH", "category", "BUG", "search", "printer")))
+                    .containsExactly(match);
+            assertThat(ids(list(CUSTOMER_LIST, customer, "status", "RESOLVED", "search", "printer"))).hasSize(1);
+            assertThat(ids(list(CUSTOMER_LIST, customer, "status", "RESOLVED", "search", "other"))).isEmpty();
+        }
+
+        @Test
+        void cursorWalksAllTicketsWithIdenticalTimestampsWithoutGapsOrDuplicates() throws Exception {
+            List<Long> inserted = new ArrayList<>();
+            for (int i = 0; i < 25; i++) {
+                inserted.add(insert(customer, "Same time " + i));
+            }
+
+            List<Long> seen = walk(ADMIN_LIST, admin);
+
+            assertThat(seen).doesNotHaveDuplicates();
+            assertThat(seen).containsExactlyElementsOf(newestFirst(inserted));
+        }
+
+        @Test
+        void cursorWalksMixedTimestampsInCreatedAtThenIdOrder() throws Exception {
+            List<long[]> inserted = new ArrayList<>();
+            for (int i = 0; i < 25; i++) {
+                Instant createdAt = T.plusSeconds((i * 7L) % 4);
+                long id = insert(customer, null, "Mixed " + i, TicketStatus.OPEN, null, null, createdAt);
+                inserted.add(new long[]{id, createdAt.getEpochSecond()});
+            }
+            List<Long> expected = inserted.stream()
+                    .sorted((a, b) -> a[1] != b[1] ? Long.compare(b[1], a[1]) : Long.compare(b[0], a[0]))
+                    .map(pair -> pair[0])
+                    .toList();
+
+            List<Long> seen = walk(ADMIN_LIST, admin);
+
+            assertThat(seen).containsExactlyElementsOf(expected);
+        }
+
+        @Test
+        void cursorKeepsScopeAndFiltersOnEveryPage() throws Exception {
+            List<Long> mine = new ArrayList<>();
+            for (int i = 0; i < 12; i++) {
+                mine.add(insert(customer, "Mine " + i));
+                insert(otherCustomer, "Theirs " + i);
+                insert(customer, null, "Closed " + i, TicketStatus.CLOSED, null, null, T);
+            }
+
+            List<Long> seen = walk(CUSTOMER_LIST, customer, "status", "OPEN");
+
+            assertThat(seen).containsExactlyElementsOf(newestFirst(mine));
+        }
+
+        @ParameterizedTest
+        @CsvSource({
+                "/api/tickets, CUSTOMER", "/api/tickets/agent/tickets, AGENT",
+                "/api/tickets/admin/tickets, ADMIN", "/api/tickets/admin/tickets, SUB_ADMIN"
+        })
+        void sizeBoundariesAreTenAndOneHundred(String path, Role role) throws Exception {
+            list(path, actor(role), "size", "9").andExpect(status().isBadRequest());
+            list(path, actor(role), "size", "10").andExpect(status().isOk());
+            list(path, actor(role), "size", "100").andExpect(status().isOk());
+            list(path, actor(role), "size", "101").andExpect(status().isBadRequest());
+        }
+
+        @Test
+        void defaultPageSizeIsTwenty() throws Exception {
+            for (int i = 0; i < 25; i++) {
+                insert(customer, "Ticket " + i);
+            }
+
+            list(ADMIN_LIST, admin)
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.content.length()").value(20))
+                    .andExpect(jsonPath("$.hasNext").value(true))
+                    .andExpect(jsonPath("$.nextCursor").isNotEmpty());
+        }
+
+        @Test
+        void sizeOneHundredReturnsEverythingOnOnePage() throws Exception {
+            for (int i = 0; i < 25; i++) {
+                insert(customer, "Ticket " + i);
+            }
+
+            list(ADMIN_LIST, admin, "size", "100")
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.content.length()").value(25))
+                    .andExpect(jsonPath("$.hasNext").value(false))
+                    .andExpect(jsonPath("$.nextCursor").isEmpty());
+        }
+
+        @Test
+        void pageExactlyFullHasNoNextPage() throws Exception {
+            for (int i = 0; i < 10; i++) {
+                insert(customer, "Ticket " + i);
+            }
+
+            list(ADMIN_LIST, admin, "size", "10")
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.content.length()").value(10))
+                    .andExpect(jsonPath("$.hasNext").value(false))
+                    .andExpect(jsonPath("$.nextCursor").isEmpty());
+        }
+
+        @Test
+        void emptyListHasNoNextPage() throws Exception {
+            list(ADMIN_LIST, admin)
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.content").isEmpty())
+                    .andExpect(jsonPath("$.hasNext").value(false))
+                    .andExpect(jsonPath("$.nextCursor").isEmpty());
+        }
+
+        @ParameterizedTest
+        @CsvSource({
+                "cursor, not-a-cursor!!", "cursor, Z2FyYmFnZQ", "cursor, MjAyNi0wMS0wMVQxMDowMDowMFp8MA",
+                "cursor, bm90LWEtZGF0ZXwx", "size, 0", "size, -1", "size, 1000", "size, abc",
+                "status, FOO", "priority, FOO", "category, FOO", "aiStatus, FOO", "reporterId, 0", "assigneeId, -5"
+        })
+        void invalidAdminListParametersReturn400(String name, String value) throws Exception {
+            list(ADMIN_LIST, admin, name, value).andExpect(status().isBadRequest());
+        }
+
+        @ParameterizedTest
+        @CsvSource({"cursor, not-a-cursor!!", "size, 0", "size, 1000", "status, FOO"})
+        void invalidCustomerListParametersReturn400(String name, String value) throws Exception {
+            list(CUSTOMER_LIST, customer, name, value).andExpect(status().isBadRequest());
+        }
+
+        @ParameterizedTest
+        @CsvSource({"cursor, not-a-cursor!!", "size, 0", "size, 1000", "priority, FOO", "category, FOO"})
+        void invalidAgentListParametersReturn400(String name, String value) throws Exception {
+            list(AGENT_LIST, agent, name, value).andExpect(status().isBadRequest());
+        }
+
+        @Test
+        void reassignedTicketMovesBetweenAgentLists() throws Exception {
+            long id = assignedTicket();
+            assertThat(ids(list(AGENT_LIST, agent))).containsExactly(id);
+            assertThat(ids(list(AGENT_LIST, otherAgent))).isEmpty();
+
+            assign(id, otherAgent.getId(), 1, admin).andExpect(status().isOk());
+
+            assertThat(ids(list(AGENT_LIST, agent))).isEmpty();
+            assertThat(ids(list(AGENT_LIST, otherAgent))).containsExactly(id);
+        }
+
+        @ParameterizedTest
+        @CsvSource({"%, 100% uptime", "_, snake_case", "!, Hello!", "'%_', 50%_off"})
+        void wildcardCharactersAreSearchedLiterally(String search, String matchingTitle) throws Exception {
+            long match = insert(customer, matchingTitle);
+            insert(customer, "Login fails");
+            insert(customer, "snakeXcase");
+
+            assertThat(ids(list(ADMIN_LIST, admin, "search", search))).containsExactly(match);
+            assertThat(ids(list(CUSTOMER_LIST, customer, "search", search))).containsExactly(match);
+        }
+
+        @Test
+        void searchIsCaseInsensitiveAndMatchesDescription() throws Exception {
+            long byTitle = insert(customer, "LOGIN fails");
+            long byDescription = insert(customer, "Unrelated");
+            jdbcTemplate.update("update tickets set description = 'cannot login at all' where id = ?", byDescription);
+            insert(customer, "Billing");
+
+            assertThat(ids(list(ADMIN_LIST, admin, "search", "Login")))
+                    .containsExactlyInAnyOrder(byTitle, byDescription);
+        }
+    }
+
+    @Nested
     class AccessControl {
 
         @ParameterizedTest
@@ -1209,7 +1573,8 @@ class TicketTest {
                 "GET, /api/tickets/1/admin", "GET, /api/tickets/1/agent", "GET, /api/tickets/1/customer",
                 "PATCH, /api/tickets/1/resolve", "PATCH, /api/tickets/1/close/admin",
                 "PATCH, /api/tickets/1/close/customer", "PATCH, /api/tickets/1/reject-resolve",
-                "PATCH, /api/tickets/1/reopen", "PATCH, /api/tickets/1/priority", "PATCH, /api/tickets/1/category"
+                "PATCH, /api/tickets/1/reopen", "PATCH, /api/tickets/1/priority", "PATCH, /api/tickets/1/category",
+                "GET, /api/tickets/agent/tickets", "GET, /api/tickets/admin/tickets"
         })
         void everyEndpointRequiresAuthentication(String method, String path) throws Exception {
             mockMvc.perform(request(HttpMethod.valueOf(method), path)

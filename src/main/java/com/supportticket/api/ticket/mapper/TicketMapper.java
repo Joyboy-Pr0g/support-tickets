@@ -12,6 +12,7 @@ import lombok.RequiredArgsConstructor;
 @RequiredArgsConstructor
 @Component
 public class TicketMapper {
+    private static final int PREVIEW_LENGTH = 150;
 
     private final UserMapper userMapper;
 
@@ -19,7 +20,7 @@ public class TicketMapper {
         return new AdminTicketResponse(
                 ticket.getId(),
                 ticket.getTitle(),
-                ticket.getDescription(),
+                preview(ticket.getDescription()),
                 userMapper.toSummary(ticket.getReporter()),
                 userMapper.toSummary(ticket.getAssignee()),
                 ticket.getStatus(),
@@ -38,7 +39,7 @@ public class TicketMapper {
         return new AgentTicketResponse(
                 ticket.getId(),
                 ticket.getTitle(),
-                ticket.getDescription(),
+                preview(ticket.getDescription()),
                 userMapper.toSummary(ticket.getReporter()),
                 ticket.getStatus(),
                 ticket.getPriority(),
@@ -53,10 +54,18 @@ public class TicketMapper {
         return new CustomerTicketResponse(
                 ticket.getId(),
                 ticket.getTitle(),
-                ticket.getDescription(),
+                preview(ticket.getDescription()),
                 ticket.getStatus(),
                 ticket.getVersion(),
                 ticket.getCreatedAt(),
                 ticket.getUpdatedAt());
+    }
+
+    private static String preview(String text) {
+        if (text == null || text.length() <= PREVIEW_LENGTH) {
+            return text;
+        }
+
+        return text.substring(0, PREVIEW_LENGTH).stripTrailing() + "...";
     }
 }

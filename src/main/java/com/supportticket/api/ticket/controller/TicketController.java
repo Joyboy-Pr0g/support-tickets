@@ -6,6 +6,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.ModelAttribute;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -13,12 +14,16 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.supportticket.api.common.response.PageResponse;
 import com.supportticket.api.security.UserPrincipal;
 import com.supportticket.api.ticket.dto.request.AdminAssignRequest;
 import com.supportticket.api.ticket.dto.request.AdminTicketCreateRequest;
+import com.supportticket.api.ticket.dto.request.AdminTicketFilter;
+import com.supportticket.api.ticket.dto.request.AgentTicketFilter;
 import com.supportticket.api.ticket.dto.request.ChangeCategoryRequest;
 import com.supportticket.api.ticket.dto.request.ChangePriorityRequest;
 import com.supportticket.api.ticket.dto.request.CreateTicketRequest;
+import com.supportticket.api.ticket.dto.request.CustomerTicketFilter;
 import com.supportticket.api.ticket.dto.response.AdminTicketResponse;
 import com.supportticket.api.ticket.dto.response.AgentTicketResponse;
 import com.supportticket.api.ticket.dto.response.CustomerTicketResponse;
@@ -46,7 +51,7 @@ public class TicketController {
     public ResponseEntity<AdminTicketResponse> adminTicketCreate(@AuthenticationPrincipal UserPrincipal me,
             @Valid @RequestBody AdminTicketCreateRequest request) {
         AdminTicketResponse created = service.adminTicketCreate(me, request);
-        return ResponseEntity.created(URI.create("/api/tickets/" + created.id() + "/customer")).body(created);
+        return ResponseEntity.created(URI.create("/api/tickets/" + created.id() + "/admin")).body(created);
     }
 
     @PatchMapping("/{id}/assign")
@@ -119,6 +124,26 @@ public class TicketController {
     public AdminTicketResponse changeCategory(@AuthenticationPrincipal UserPrincipal me,
             @PathVariable Long id, @Valid @RequestBody ChangeCategoryRequest request) {
         return service.changeCategory(me, id, request);
+    }
+
+    @GetMapping
+    @PreAuthorize("hasRole('CUSTOMER')")
+    public PageResponse<CustomerTicketResponse> listForCustomer(@AuthenticationPrincipal UserPrincipal me,
+            @Valid @ModelAttribute CustomerTicketFilter filter) {
+        return service.listForCustomer(me, filter);
+    }
+
+    @GetMapping("/agent/tickets")
+    @PreAuthorize("hasRole('AGENT')")
+    public PageResponse<AgentTicketResponse> listForAgent(@AuthenticationPrincipal UserPrincipal me,
+            @Valid @ModelAttribute AgentTicketFilter filter) {
+        return service.listForAgent(me, filter);
+    }
+
+    @GetMapping("/admin/tickets")
+    @PreAuthorize("hasAnyRole('ADMIN','SUB_ADMIN')")
+    public PageResponse<AdminTicketResponse> listForAdmin(@Valid @ModelAttribute AdminTicketFilter filter) {
+        return service.listForAdmin(filter);
     }
 
 }
