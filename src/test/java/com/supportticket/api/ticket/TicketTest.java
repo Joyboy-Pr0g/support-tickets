@@ -6,6 +6,12 @@ import com.supportticket.api.ticket.entity.TicketStatus;
 import com.supportticket.api.user.entity.Role;
 import com.supportticket.api.user.entity.User;
 import com.supportticket.api.user.repository.UserRepository;
+
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.EntityManagerFactory;
+
+import org.hibernate.SessionFactory;
+import org.hibernate.stat.Statistics;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.RepeatedTest;
@@ -86,11 +92,20 @@ class TicketTest {
         registry.add("app.admin.password", () -> "");
     }
 
-    @Autowired MockMvc mockMvc;
-    @Autowired JsonMapper jsonMapper;
-    @Autowired UserRepository userRepository;
-    @Autowired JwtService jwtService;
-    @Autowired JdbcTemplate jdbcTemplate;
+    @Autowired
+    MockMvc mockMvc;
+    @Autowired
+    JsonMapper jsonMapper;
+    @Autowired
+    UserRepository userRepository;
+    @Autowired
+    JwtService jwtService;
+    @Autowired
+    JdbcTemplate jdbcTemplate;
+    @Autowired
+    EntityManager entityManager;
+    @Autowired
+    EntityManagerFactory entityManagerFactory;
 
     private User admin;
     private User subAdmin;
@@ -314,7 +329,7 @@ class TicketTest {
         }
 
         @ParameterizedTest
-        @EnumSource(value = TicketStatus.class, names = {"ASSIGNED", "RESOLVED"})
+        @EnumSource(value = TicketStatus.class, names = { "ASSIGNED", "RESOLVED" })
         void assignedAndResolvedTicketsStillCount(TicketStatus ticketStatus) throws Exception {
             long first = createTicket(customer);
             createTicket(customer);
@@ -350,15 +365,15 @@ class TicketTest {
             disable(customer);
 
             mockMvc.perform(post("/api/tickets").header("Authorization", "Bearer " + token)
-                            .contentType(MediaType.APPLICATION_JSON)
-                            .content("{\"title\": \"x\", \"description\": \"y\"}"))
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"title\": \"x\", \"description\": \"y\"}"))
                     .andExpect(status().isUnauthorized());
 
             assertThat(ticketCount(customer)).isZero();
         }
 
         @ParameterizedTest
-        @CsvSource({"'', ok, title", "'   ', ok, title", "ok, '', description", "ok, '  ', description"})
+        @CsvSource({ "'', ok, title", "'   ', ok, title", "ok, '', description", "ok, '  ', description" })
         void blankFieldsAreRejected(String title, String description, String field) throws Exception {
             send(post("/api/tickets"), customer, Map.of("title", title, "description", description))
                     .andExpect(status().isBadRequest())
@@ -366,7 +381,7 @@ class TicketTest {
         }
 
         @ParameterizedTest
-        @CsvSource({"200, 500, 201", "201, 500, 400", "200, 501, 400"})
+        @CsvSource({ "200, 500, 201", "201, 500, 400", "200, 501, 400" })
         void lengthLimits(int titleLength, int descriptionLength, int expected) throws Exception {
             send(post("/api/tickets"), customer,
                     Map.of("title", "t".repeat(titleLength), "description", "d".repeat(descriptionLength)))
@@ -374,7 +389,7 @@ class TicketTest {
         }
 
         @ParameterizedTest
-        @ValueSource(strings = {"status", "priority", "reporterId", "aiStatus"})
+        @ValueSource(strings = { "status", "priority", "reporterId", "aiStatus" })
         void customerCannotSetProtectedFields(String field) throws Exception {
             Map<String, Object> request = new HashMap<>(Map.of("title", "x", "description", "y"));
             request.put(field, "CLOSED");
@@ -391,7 +406,7 @@ class TicketTest {
     class AdminCreate {
 
         @ParameterizedTest
-        @EnumSource(value = Role.class, names = {"ADMIN", "SUB_ADMIN"})
+        @EnumSource(value = Role.class, names = { "ADMIN", "SUB_ADMIN" })
         void createsForCustomerAndRecordsStaffAsActor(Role role) throws Exception {
             User staff = actor(role);
 
@@ -416,7 +431,7 @@ class TicketTest {
         }
 
         @ParameterizedTest
-        @EnumSource(value = Role.class, names = {"AGENT", "ADMIN", "SUB_ADMIN"})
+        @EnumSource(value = Role.class, names = { "AGENT", "ADMIN", "SUB_ADMIN" })
         void rejectsNonCustomerReporter(Role role) throws Exception {
             send(post("/api/tickets/admin"), admin, adminCreate(actor(role).getId()))
                     .andExpect(status().isBadRequest())
@@ -445,7 +460,7 @@ class TicketTest {
         }
 
         @ParameterizedTest
-        @ValueSource(strings = {"title", "description", "priority", "category", "reporterId"})
+        @ValueSource(strings = { "title", "description", "priority", "category", "reporterId" })
         void requiredFieldIsMissing(String field) throws Exception {
             Map<String, Object> request = adminCreate(customer.getId());
             request.remove(field);
@@ -532,7 +547,7 @@ class TicketTest {
         }
 
         @ParameterizedTest
-        @EnumSource(value = Role.class, names = {"ADMIN", "SUB_ADMIN"})
+        @EnumSource(value = Role.class, names = { "ADMIN", "SUB_ADMIN" })
         void staffSeeAnyTicket(Role role) throws Exception {
             long id = createTicket(customer);
 
@@ -554,7 +569,7 @@ class TicketTest {
     class Assign {
 
         @ParameterizedTest
-        @EnumSource(value = Role.class, names = {"ADMIN", "SUB_ADMIN"})
+        @EnumSource(value = Role.class, names = { "ADMIN", "SUB_ADMIN" })
         void firstAssignmentRecordsAssignmentAndStatusChange(Role role) throws Exception {
             User staff = actor(role);
             long id = createTicket(customer);
@@ -632,7 +647,7 @@ class TicketTest {
         }
 
         @ParameterizedTest
-        @EnumSource(value = TicketStatus.class, names = {"RESOLVED", "CLOSED"})
+        @EnumSource(value = TicketStatus.class, names = { "RESOLVED", "CLOSED" })
         void onlyOpenOrAssignedTicketsCanBeAssigned(TicketStatus ticketStatus) throws Exception {
             long id = createTicket(customer);
             setStatus(id, ticketStatus);
@@ -733,7 +748,7 @@ class TicketTest {
         }
 
         @ParameterizedTest
-        @ValueSource(strings = {"version", "assigneeId"})
+        @ValueSource(strings = { "version", "assigneeId" })
         void requiredFieldIsMissing(String field) throws Exception {
             long id = createTicket(customer);
             Map<String, Object> request = new HashMap<>(Map.of("assigneeId", agent.getId(), "version", 0));
@@ -795,7 +810,7 @@ class TicketTest {
         }
 
         @ParameterizedTest
-        @EnumSource(value = TicketStatus.class, names = {"RESOLVED", "CLOSED"})
+        @EnumSource(value = TicketStatus.class, names = { "RESOLVED", "CLOSED" })
         void onlyAssignedTicketsCanBeResolved(TicketStatus current) throws Exception {
             long id = assignedTicket();
             setStatus(id, current);
@@ -823,7 +838,7 @@ class TicketTest {
     class AdminClose {
 
         @ParameterizedTest
-        @EnumSource(value = TicketStatus.class, names = {"OPEN", "ASSIGNED", "RESOLVED"})
+        @EnumSource(value = TicketStatus.class, names = { "OPEN", "ASSIGNED", "RESOLVED" })
         void staffCloseFromAnyActiveStatus(TicketStatus current) throws Exception {
             long id = createTicket(customer);
             setStatus(id, current);
@@ -965,7 +980,7 @@ class TicketTest {
         }
 
         @ParameterizedTest
-        @EnumSource(value = TicketStatus.class, names = {"OPEN", "ASSIGNED", "CLOSED"})
+        @EnumSource(value = TicketStatus.class, names = { "OPEN", "ASSIGNED", "CLOSED" })
         void onlyResolvedTicketsCanBeRejected(TicketStatus current) throws Exception {
             long id = createTicket(customer);
             setStatus(id, current);
@@ -1033,7 +1048,7 @@ class TicketTest {
         }
 
         @ParameterizedTest
-        @EnumSource(value = TicketStatus.class, names = {"OPEN", "ASSIGNED", "RESOLVED"})
+        @EnumSource(value = TicketStatus.class, names = { "OPEN", "ASSIGNED", "RESOLVED" })
         void onlyClosedTicketsCanBeReopened(TicketStatus current) throws Exception {
             long id = createTicket(customer);
             setStatus(id, current);
@@ -1113,7 +1128,7 @@ class TicketTest {
         }
 
         @ParameterizedTest
-        @CsvSource(value = {"NULL, 0", "HIGH, NULL", "URGENT, 0"}, nullValues = "NULL")
+        @CsvSource(value = { "NULL, 0", "HIGH, NULL", "URGENT, 0" }, nullValues = "NULL")
         void invalidRequestIsRejected(String priority, Long version) throws Exception {
             long id = createTicket(customer);
 
@@ -1124,7 +1139,7 @@ class TicketTest {
         }
 
         @ParameterizedTest
-        @EnumSource(value = Role.class, names = {"CUSTOMER", "AGENT"})
+        @EnumSource(value = Role.class, names = { "CUSTOMER", "AGENT" })
         void onlyStaffCanChangePriority(Role role) throws Exception {
             long id = assignedTicket();
 
@@ -1179,7 +1194,7 @@ class TicketTest {
         }
 
         @ParameterizedTest
-        @CsvSource(value = {"NULL, 0", "BILLING, NULL", "SHIPPING, 0"}, nullValues = "NULL")
+        @CsvSource(value = { "NULL, 0", "BILLING, NULL", "SHIPPING, 0" }, nullValues = "NULL")
         void invalidRequestIsRejected(String category, Long version) throws Exception {
             long id = createTicket(customer);
 
@@ -1190,7 +1205,7 @@ class TicketTest {
         }
 
         @ParameterizedTest
-        @EnumSource(value = Role.class, names = {"CUSTOMER", "AGENT"})
+        @EnumSource(value = Role.class, names = { "CUSTOMER", "AGENT" })
         void onlyStaffCanChangeCategory(Role role) throws Exception {
             long id = assignedTicket();
 
@@ -1203,9 +1218,9 @@ class TicketTest {
     @Nested
     class ListTickets {
 
-        private static final String CUSTOMER_LIST = "/api/tickets";
-        private static final String AGENT_LIST = "/api/tickets/agent/tickets";
-        private static final String ADMIN_LIST = "/api/tickets/admin/tickets";
+        private static final String CUSTOMER_LIST = "/api/tickets/mine";
+        private static final String AGENT_LIST = "/api/tickets/agent";
+        private static final String ADMIN_LIST = "/api/tickets/admin";
         private static final Instant T = Instant.parse("2026-01-01T10:00:00.123456Z");
 
         private long insert(User reporter, User assignee, String title, TicketStatus status,
@@ -1296,7 +1311,7 @@ class TicketTest {
         }
 
         @ParameterizedTest
-        @EnumSource(value = Role.class, names = {"ADMIN", "SUB_ADMIN"})
+        @EnumSource(value = Role.class, names = { "ADMIN", "SUB_ADMIN" })
         void staffSeeEveryTicket(Role role) throws Exception {
             insert(customer, "One");
             insert(otherCustomer, "Two");
@@ -1367,7 +1382,7 @@ class TicketTest {
             for (int i = 0; i < 25; i++) {
                 Instant createdAt = T.plusSeconds((i * 7L) % 4);
                 long id = insert(customer, null, "Mixed " + i, TicketStatus.OPEN, null, null, createdAt);
-                inserted.add(new long[]{id, createdAt.getEpochSecond()});
+                inserted.add(new long[] { id, createdAt.getEpochSecond() });
             }
             List<Long> expected = inserted.stream()
                     .sorted((a, b) -> a[1] != b[1] ? Long.compare(b[1], a[1]) : Long.compare(b[0], a[0]))
@@ -1395,8 +1410,8 @@ class TicketTest {
 
         @ParameterizedTest
         @CsvSource({
-                "/api/tickets, CUSTOMER", "/api/tickets/agent/tickets, AGENT",
-                "/api/tickets/admin/tickets, ADMIN", "/api/tickets/admin/tickets, SUB_ADMIN"
+                "/api/tickets/mine, CUSTOMER", "/api/tickets/agent, AGENT",
+                "/api/tickets/admin, ADMIN", "/api/tickets/admin, SUB_ADMIN"
         })
         void sizeBoundariesAreTenAndOneHundred(String path, Role role) throws Exception {
             list(path, actor(role), "size", "9").andExpect(status().isBadRequest());
@@ -1464,13 +1479,13 @@ class TicketTest {
         }
 
         @ParameterizedTest
-        @CsvSource({"cursor, not-a-cursor!!", "size, 0", "size, 1000", "status, FOO"})
+        @CsvSource({ "cursor, not-a-cursor!!", "size, 0", "size, 1000", "status, FOO" })
         void invalidCustomerListParametersReturn400(String name, String value) throws Exception {
             list(CUSTOMER_LIST, customer, name, value).andExpect(status().isBadRequest());
         }
 
         @ParameterizedTest
-        @CsvSource({"cursor, not-a-cursor!!", "size, 0", "size, 1000", "priority, FOO", "category, FOO"})
+        @CsvSource({ "cursor, not-a-cursor!!", "size, 0", "size, 1000", "priority, FOO", "category, FOO" })
         void invalidAgentListParametersReturn400(String name, String value) throws Exception {
             list(AGENT_LIST, agent, name, value).andExpect(status().isBadRequest());
         }
@@ -1488,7 +1503,7 @@ class TicketTest {
         }
 
         @ParameterizedTest
-        @CsvSource({"%, 100% uptime", "_, snake_case", "!, Hello!", "'%_', 50%_off"})
+        @CsvSource({ "%, 100% uptime", "_, snake_case", "!, Hello!", "'%_', 50%_off" })
         void wildcardCharactersAreSearchedLiterally(String search, String matchingTitle) throws Exception {
             long match = insert(customer, matchingTitle);
             insert(customer, "Login fails");
@@ -1548,7 +1563,7 @@ class TicketTest {
         }
 
         @ParameterizedTest
-        @EnumSource(value = Role.class, names = {"AGENT", "ADMIN", "SUB_ADMIN"})
+        @EnumSource(value = Role.class, names = { "AGENT", "ADMIN", "SUB_ADMIN" })
         void onlyCustomersUseTheCustomerCreateEndpoint(Role role) throws Exception {
             createAs(actor(role), "Not allowed").andExpect(status().isForbidden());
 
@@ -1574,12 +1589,52 @@ class TicketTest {
                 "PATCH, /api/tickets/1/resolve", "PATCH, /api/tickets/1/close/admin",
                 "PATCH, /api/tickets/1/close/customer", "PATCH, /api/tickets/1/reject-resolve",
                 "PATCH, /api/tickets/1/reopen", "PATCH, /api/tickets/1/priority", "PATCH, /api/tickets/1/category",
-                "GET, /api/tickets/agent/tickets", "GET, /api/tickets/admin/tickets"
+                "GET, /api/tickets/mine", "GET, /api/tickets/agent", "GET, /api/tickets/admin"
         })
         void everyEndpointRequiresAuthentication(String method, String path) throws Exception {
             mockMvc.perform(request(HttpMethod.valueOf(method), path)
-                            .contentType(MediaType.APPLICATION_JSON).content("{}"))
+                    .contentType(MediaType.APPLICATION_JSON).content("{}"))
                     .andExpect(status().isUnauthorized());
+        }
+    }
+
+    @Nested
+    class TicketQueryCounter {
+
+        private static final String ADMIN_LIST = "/api/tickets/admin";
+
+        private void insert(User reporter, User assignee, String title) {
+            jdbcTemplate.update("""
+                    insert into tickets (title, description, reporter_id, assignee_id, status, ai_status)
+                    values (?, 'Details', ?, ?, ?, 'PENDING')
+                    """, title, reporter.getId(), assignee == null ? null : assignee.getId(),
+                    assignee == null ? TicketStatus.OPEN.name() : TicketStatus.ASSIGNED.name());
+        }
+
+        private ResultActions fetchAdminTickets() throws Exception {
+            return send(get(ADMIN_LIST), admin);
+        }
+
+        @Test
+        void adminListRunsOneQuery() throws Exception {
+            List<User> customers = new ArrayList<>();
+            for (int i = 1; i <= 5; i++) {
+                customers.add(save("Customer " + i, "customer" + i + "@example.com", Role.CUSTOMER));
+            }
+            List<User> agents = new ArrayList<>();
+            for (int i = 1; i <= 3; i++) {
+                agents.add(save("Agent " + i, "agent" + i + "@example.com", Role.AGENT));
+            }
+            for (int i = 0; i < 20; i++) {
+                insert(customers.get(i % customers.size()), agents.get(i % agents.size()), "Ticket " + i);
+            }
+
+            Statistics statistics = entityManagerFactory.unwrap(SessionFactory.class).getStatistics();
+            statistics.clear();
+
+            fetchAdminTickets().andExpect(status().isOk());
+
+            assertThat(statistics.getPrepareStatementCount()).isEqualTo(2); // 1 for the admin filter and 2 for the ticket query
         }
     }
 }

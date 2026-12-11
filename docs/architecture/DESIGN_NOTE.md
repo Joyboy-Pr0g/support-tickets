@@ -23,6 +23,78 @@ Reopening can give a customer a 4th active ticket, because it does not go throug
 
 `PATCH /api/tickets/{id}/close/customer` lets the reporter close a ticket that is `OPEN`, `ASSIGNED` or `RESOLVED`, not only `RESOLVED`. **This is intended.** A customer can withdraw a ticket they opened by mistake, or once the problem has gone away. Closing also frees one of their 3 active-ticket slots.
 
+## Ticket lists
+
+There is one list endpoint per role, each with its own filter record:
+
+| Endpoint | Roles | Filters |
+| --- | --- | --- |
+| `GET /api/tickets/mine` | CUSTOMER | `search`, `status` |
+| `GET /api/tickets/agent` | AGENT | `search`, `status`, `priority`, `category` |
+| `GET /api/tickets/admin` | ADMIN, SUB_ADMIN | `search`, `status`, `priority`, `category`, `aiStatus`, `reporterId`, `assigneeId` |
+
+All three also take `size` (10 to 100) and `cursor`.
+
+### Search covers title and description
+
+`search` matches tickets whose title **or** description contains the text, ignoring case. The text is trimmed, and `%`, `_` and `!` are escaped (`LikeUtil.escapeLike`), so they match literally instead of acting as wildcards.
+
+### Unknown and forbidden filters
+
+The two kinds of input are handled differently.
+
+- **JSON request bodies** reject unknown fields. `fail-on-unknown-properties: true` makes Jackson throw, and `GlobalExceptionHandler.handleHttpMessageNotReadable` turns that into a 400 with `Unknown field '<name>'`. An invalid enum value in a body gets a 400 that lists the allowed values.
+- **List filters are query parameters** (`@ModelAttribute`), and Spring binds only the parameters that match a field of the filter record. A parameter that is not on the record is **ignored**, not rejected. This covers filters the role is not allowed to use, such as `reporterId` on `/mine` or `assigneeId` on `/agent`.
+
+A forbidden filter can never widen the results, because the scope comes from the logged-in user, not from the request. `/mine` always filters on `reporter = me`, and `/agent` always filters on `assignee = me` (`TicketSpecification.forCustomer` / `forAgent`). The tests `customerSeesOnlyOwnTicketsEvenWhenAskingForOthers` and `agentSeesOnlyAssignedTicketsEvenWhenAskingForOthers` check this.
+
+A known filter with a bad value is rejected with 400: an unknown enum value, `size` outside 10 to 100, a non-positive `reporterId`/`assigneeId`, or a cursor that cannot be decoded.
+
+### Description preview in lists
+
+List responses carry only the first 150 characters of the description (`TicketListMapper.PREVIEW_LENGTH`). A longer description is cut, trailing whitespace is stripped, and `...` is appended. This keeps list pages small. The full description comes from the single-ticket endpoints (`GET /api/tickets/{id}/customer|agent|admin`).
+
+### Loading reporter and assignee: a dynamic entity graph with `project(...)`
+
+`Ticket.reporter` and `Ticket.assignee` are `LAZY`. Without fetching them, the mapper loaded each different user on the page with its own query (N+1). The admin list with 5 customers and 3 agents ran 10 queries.
+
+Each role's list now names what it needs, and `TicketService.list` turns that into a dynamic entity graph through the fluent `findBy` query:
+
+```java
+var tickets = ticketRepository.findBy(specification, q -> {
+    var query = q.sortBy(NEWS_FIRST).limit(size + 1);
+    return fetch.length == 0 ? query.all() : query.project(fetch).all();
+});
+```
+
+| List | `fetch` | Why |
+| --- | --- | --- |
+| Customer (`/mine`) | none | The response has no reporter or assignee |
+| Agent (`/agent`) | `"reporter"` | The response shows the reporter; the assignee is the agent |
+| Admin (`/admin`) | `"reporter"`, `"assignee"` | The response shows both |
+
+Options considered:
+
+| | 1. Fetch join in the Specification | 2a. `@EntityGraph` on a repository method | 2b. `project(...)` graph (chosen) |
+| --- | --- | --- | --- |
+| Queries for the admin list | 1 | 1 + `COUNT` | 1 |
+| Works with the cursor `findBy` (`limit(size + 1)`) | Yes | No: needs `findAll(Specification, Pageable)`, which returns a `Page` | Yes |
+| Customer list gets joins it does not need | No | Yes: one shared override for all roles | No |
+| Join type | Written by hand; an `INNER` join on `assignee` silently drops unassigned tickets | Chosen by Hibernate | Chosen by Hibernate |
+| Needs a guard so the fetch is not applied to a count query | Yes | No | No |
+| Specification only decides which rows | No: it also decides what to load | Yes | Yes |
+| Where "what to load" is decided | Inside each role's Specification | On the repository method | At the service call |
+
+With an entity graph, Hibernate picks the join from the mapping: `LEFT JOIN` for `assignee` (nullable) and `INNER JOIN` for `reporter` (`optional = false`, so every ticket has one). No ticket can disappear from the list, and nobody has to remember to write `LEFT`.
+
+`project(...)` keeps the Specifications about **which** tickets a role may see, and leaves **what to load** to the service that knows what the response needs.
+
+### Known limit: search is a full table scan
+
+`search` becomes `lower(title) LIKE '%x%' OR lower(description) LIKE '%x%'`. A pattern with a leading `%` cannot use a normal B-tree index, so PostgreSQL scans every row the other filters leave. **This is accepted for now**: ticket volume is small, and on `/mine` and `/agent` the reporter or assignee filter narrows the rows first.
+
+If search gets slow, the options are a `pg_trgm` GIN index on `lower(title)` and `lower(description)`, which supports `LIKE '%x%'`, or full-text search with a `tsvector` column.
+
 ## Concurrency
 
 ### Lock timeout only for the reporter lock

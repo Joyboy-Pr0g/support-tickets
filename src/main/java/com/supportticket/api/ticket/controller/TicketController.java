@@ -126,21 +126,21 @@ public class TicketController {
         return service.changeCategory(me, id, request);
     }
 
-    @GetMapping
+    @GetMapping("/mine")
     @PreAuthorize("hasRole('CUSTOMER')")
     public PageResponse<CustomerTicketResponse> listForCustomer(@AuthenticationPrincipal UserPrincipal me,
             @Valid @ModelAttribute CustomerTicketFilter filter) {
         return service.listForCustomer(me, filter);
     }
 
-    @GetMapping("/agent/tickets")
+    @GetMapping("/agent")
     @PreAuthorize("hasRole('AGENT')")
     public PageResponse<AgentTicketResponse> listForAgent(@AuthenticationPrincipal UserPrincipal me,
             @Valid @ModelAttribute AgentTicketFilter filter) {
         return service.listForAgent(me, filter);
     }
 
-    @GetMapping("/admin/tickets")
+    @GetMapping("/admin")
     @PreAuthorize("hasAnyRole('ADMIN','SUB_ADMIN')")
     public PageResponse<AdminTicketResponse> listForAdmin(@Valid @ModelAttribute AdminTicketFilter filter) {
         return service.listForAdmin(filter);

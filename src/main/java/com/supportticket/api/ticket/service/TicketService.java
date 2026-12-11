@@ -36,6 +36,7 @@ import com.supportticket.api.ticket.entity.TicketPriority;
 import com.supportticket.api.ticket.entity.TicketStatus;
 import com.supportticket.api.ticket.exception.TicketConflictException;
 import com.supportticket.api.ticket.exception.TicketLimitExceededException;
+import com.supportticket.api.ticket.mapper.TicketListMapper;
 import com.supportticket.api.ticket.mapper.TicketMapper;
 import com.supportticket.api.ticket.repository.TicketActionRepository;
 import com.supportticket.api.ticket.repository.TicketRepository;
@@ -49,10 +50,12 @@ import lombok.RequiredArgsConstructor;
 @RequiredArgsConstructor
 @Transactional(readOnly = true)
 public class TicketService {
+    private static final Sort NEWS_FIRST = Sort.by(Sort.Order.desc("createdAt"), Sort.Order.desc("id"));
     private final UserRepository userRepository;
     private final TicketRepository ticketRepository;
     private final TicketActionRepository ticketActionRepository;
     private final TicketMapper ticketMapper;
+    private final TicketListMapper ticketListMapper;
     private static final Set<TicketStatus> ACTIVE_STATUSES = EnumSet.of(TicketStatus.OPEN, TicketStatus.ASSIGNED,
             TicketStatus.RESOLVED);
 
@@ -239,28 +242,28 @@ public class TicketService {
     }
 
     public PageResponse<CustomerTicketResponse> listForCustomer(UserPrincipal me, CustomerTicketFilter filter) {
-        return list(TicketSpecification.forCustomer(me.getId(), filter), ticketMapper::toCustomer, filter);
+        return list(TicketSpecification.forCustomer(me.getId(), filter), ticketListMapper::toCustomer, filter);
     }
 
     public PageResponse<AgentTicketResponse> listForAgent(UserPrincipal me, AgentTicketFilter filter) {
-        return list(TicketSpecification.forAgent(me.getId(), filter), ticketMapper::toAgent, filter);
+        return list(TicketSpecification.forAgent(me.getId(), filter), ticketListMapper::toAgent, filter, "reporter");
     }
 
     public PageResponse<AdminTicketResponse> listForAdmin(AdminTicketFilter filter) {
-        return list(TicketSpecification.forAdmin(filter), ticketMapper::toAdmin, filter);
+        return list(TicketSpecification.forAdmin(filter), ticketListMapper::toAdmin, filter, "reporter", "assignee");
     }
 
-    private <T> PageResponse<T> list(Specification<Ticket> scope, Function<Ticket, T> mapper, CursorRequest request) {
+    private <T> PageResponse<T> list(Specification<Ticket> scope, Function<Ticket, T> mapper, CursorRequest request,
+            String... fetch) {
         int size = request.size() != null ? request.size() : 20;
         CursorUtils.CursorDate cursorDate = CursorUtils.decode(request.cursor());
 
         var specification = TicketSpecification.allOf(scope, TicketSpecification.before(cursorDate));
 
-        var tickets = ticketRepository.findBy(specification, q -> q.sortBy(
-                Sort.by(
-                        Sort.Order.desc("createdAt"),
-                        Sort.Order.desc("id")))
-                .limit(size + 1).all());
+        var tickets = ticketRepository.findBy(specification, q -> {
+            var query = q.sortBy(NEWS_FIRST).limit(size + 1);
+            return fetch.length == 0 ? query.all() : query.project(fetch).all();
+        });
 
         boolean hasNext = tickets.size() > size;
         if (hasNext) {
