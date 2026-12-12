@@ -1,0 +1,8 @@
+logging:
+  level:
+    root: INFO
+    com.supportticket.api: INFO
+    org.hibernate.SQL: DEBUG
+    org.hibernate.orm.jdbc.bind: TRACE
+  pattern:
+    console: "%clr(%d{HH:mm:ss.SSS}){faint} %clr(%5p) %clr(%-35.35logger{34}){cyan} : %m%n%wEx"

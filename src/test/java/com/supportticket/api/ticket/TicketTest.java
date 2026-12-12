@@ -65,7 +65,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @Testcontainers
-@SpringBootTest
+@SpringBootTest(properties = "spring.jpa.properties.hibernate.generate_statistics=true")
 @AutoConfigureMockMvc
 class TicketTest {
 
@@ -555,6 +555,24 @@ class TicketTest {
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$.reporter.id").value(customer.getId()))
                     .andExpect(jsonPath("$.aiStatus").value("PENDING"));
+        }
+
+        @Test
+        void everyRoleGetsTheFullDescription() throws Exception {
+            String description = "0123456789".repeat(30);
+            long id = body(send(post("/api/tickets"), customer, Map.of("title", "Long description",
+                    "description", description)).andExpect(status().isCreated())).get("id").asLong();
+            assign(id, agent.getId(), 0, admin).andExpect(status().isOk());
+
+            send(get("/api/tickets/{id}/customer", id), customer)
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.description").value(description));
+            send(get("/api/tickets/{id}/agent", id), agent)
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.description").value(description));
+            send(get("/api/tickets/{id}/admin", id), admin)
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.description").value(description));
         }
 
         @Test
@@ -1634,7 +1652,7 @@ class TicketTest {
 
             fetchAdminTickets().andExpect(status().isOk());
 
-            assertThat(statistics.getPrepareStatementCount()).isEqualTo(2); // 1 for the admin filter and 2 for the ticket query
+            assertThat(statistics.getPrepareStatementCount()).isEqualTo(2);
         }
     }
 }
