@@ -22,6 +22,7 @@ public class CommentMapper {
                 userMapper.toSummary(comment.getAuthor()),
                 comment.isInternal(),
                 comment.getVersion(),
+                comment.getDeletedAt() != null,
                 comment.getCreatedAt());
     }
 

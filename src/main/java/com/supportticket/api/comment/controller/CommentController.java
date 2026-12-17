@@ -62,13 +62,13 @@ public class CommentController {
     @PreAuthorize("hasAnyRole('ADMIN','SUB_ADMIN')")
     public ResponseEntity<Void> redact(@AuthenticationPrincipal UserPrincipal me, @PathVariable Long ticketId,
             @PathVariable Long id) {
-        service.redacted(me, id);
+        service.redact(me, id,ticketId);
         return ResponseEntity.noContent().build();
     }
 
     @GetMapping("/{id}/history")
     @PreAuthorize("hasAnyRole('ADMIN','SUB_ADMIN')")
     public PageResponse<CommentHistoryResponse> getHistory(@PathVariable Long ticketId, @PathVariable Long id) {
-        return service.getCommentHistory(id);
+        return service.getCommentHistory(id,ticketId);
     }
 }

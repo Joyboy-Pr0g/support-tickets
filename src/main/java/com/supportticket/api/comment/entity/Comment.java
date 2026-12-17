@@ -93,7 +93,7 @@ public class Comment implements CursorUtils.cursorable {
         this.deletedAt = now;
     }
 
-    public void redacted(Instant now) {
+    public void redact(Instant now) {
         if (this.redactedAt != null) {
             throw new BusinessRuleException("Comment is redacted");
         }

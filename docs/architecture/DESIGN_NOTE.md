@@ -150,7 +150,7 @@ Staff can send `"internal": true` to write a note the customer never sees.
 - A customer's `internal` value is ignored: their comment is always saved with `internal = false`.
 - A missing `internal` means `false`.
 - Editing cannot change the flag. `EditCommentRequest` has only `body`, and an unknown field such as `internal` is rejected by `fail-on-unknown-properties`.
-- The customer filter (`internal = false`) is added in one place, `CommentSpecification.paginatie`, when the caller is a customer.
+- The customer filter (`internal = false`) is added in one place, `CommentSpecification.paginate`, when the caller is a customer.
 - A customer who sends an internal note's id to `PATCH` or `DELETE` gets the same 404 as for a comment that does not exist.
 
 ### Edit and delete: author only, 5 minutes

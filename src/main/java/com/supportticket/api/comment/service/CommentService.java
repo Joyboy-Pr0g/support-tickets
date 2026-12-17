@@ -46,11 +46,11 @@ public class CommentService {
             TicketStatus.ASSIGNED);
     private final static Set<TicketStatus> STAFF_WRITE_STATUSES = EnumSet.of(TicketStatus.ASSIGNED,
             TicketStatus.RESOLVED);
-    private final static int size = 20;
+    private final static int SIZE = 20;
     private final UserRepository userRepository;
     private final TicketRepository ticketRepository;
     private final CommentRepository commentRepository;
-    private final CommentHistoryRepository cHistoryRepository;
+    private final CommentHistoryRepository chRepository;
     private final CommentMapper commentMapper;
     private final Clock clock;
 
@@ -111,13 +111,13 @@ public class CommentService {
     }
 
     @Transactional
-    public void redacted(UserPrincipal me, Long id) {
-        cHistoryRepository.clearOldBodyById(id);
-        Comment comment = commentRepository.findById(id)
+    public void redact(UserPrincipal me, Long id, Long ticketId) {
+        chRepository.clearOldBodyById(id);
+        Comment comment = commentRepository.findByIdAndTicketId(id,ticketId)
                 .orElseThrow(() -> new ResourceNotFoundException("Comment not found"));
         User actedBy = userRepository.getReferenceById(me.getId());
         createCommentHistory(comment, CommentAction.REDACTED, null, actedBy);
-        comment.redacted(Instant.now(clock));
+        comment.redact(Instant.now(clock));
 
         commentRepository.flush();
     }
@@ -129,10 +129,10 @@ public class CommentService {
 
     }
 
-    public PageResponse<CommentHistoryResponse> getCommentHistory(Long commentId) {
-        Comment comment = commentRepository.findById(commentId)
+    public PageResponse<CommentHistoryResponse> getCommentHistory(Long commentId, Long ticketId) {
+        Comment comment = commentRepository.findByIdAndTicketId(commentId,ticketId)
                 .orElseThrow(() -> new ResourceNotFoundException("Comment not found"));
-        List<CommentHistoryResponse> chs = cHistoryRepository.findByCommentIdOrderByCreatedAtDescIdDesc(comment.getId())
+        List<CommentHistoryResponse> chs = chRepository.findByCommentIdOrderByCreatedAtDescIdDesc(comment.getId())
                 .stream()
                 .map(commentMapper::history).toList();
 
@@ -142,9 +142,9 @@ public class CommentService {
     private PageResponse<CommentResponse> list(String cursor, Long ticketId, boolean isCustomer) {
         CursorUtils.CursorDate cursorDate = CursorUtils.decode(cursor);
         var comments = commentRepository.findBy(CommentSpecification.paginate(isCustomer, ticketId, cursorDate),
-                q -> q.sortBy(NEW_FIRST).limit(size + 1).project("author").all());
+                q -> q.sortBy(NEW_FIRST).limit(SIZE + 1).project("author").all());
 
-        CursorUtils.CursorPage<Comment> cursorPage = CursorUtils.buildCursorPage(comments, size);
+        CursorUtils.CursorPage<Comment> cursorPage = CursorUtils.buildCursorPage(comments, SIZE);
 
         List<CommentResponse> content = cursorPage.list().stream().map(commentMapper::toResponse).toList();
 
@@ -152,7 +152,7 @@ public class CommentService {
     }
 
     private void createCommentHistory(Comment comment, CommentAction action, String oldBody, User actedBy) {
-        cHistoryRepository.save(new CommentHistory(comment, action, oldBody, actedBy));
+        chRepository.save(new CommentHistory(comment, action, oldBody, actedBy));
     }
 
     private Comment findOrThrow(Long id, Long ticketId, Long authorId) {

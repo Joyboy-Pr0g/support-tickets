@@ -10,4 +10,6 @@ import com.supportticket.api.comment.entity.Comment;
 public interface CommentRepository extends JpaRepository<Comment, Long>, JpaSpecificationExecutor<Comment> {
 
     Optional<Comment> findByIdAndTicketIdAndAuthorId(Long id, Long ticketId, Long authorId);
+
+    Optional<Comment> findByIdAndTicketId(Long id, Long ticketId);
 }

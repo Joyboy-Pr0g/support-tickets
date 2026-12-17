@@ -10,6 +10,7 @@ public record CommentResponse(
                 UserSummary author,
                 boolean internal,
                 Long version,
+                boolean deleted,
                 Instant createdAt) {
 
 }
