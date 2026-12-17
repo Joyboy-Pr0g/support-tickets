@@ -146,6 +146,7 @@ public class TicketController {
     }
 
     @GetMapping("/{id}/actions")
+    @PreAuthorize("hasAnyRole('ADMIN','SUB_ADMIN')")
     public PageResponse<TicketActionResponse> getTick(@PathVariable Long id) {
         return service.getTicketActions(id);
     }
