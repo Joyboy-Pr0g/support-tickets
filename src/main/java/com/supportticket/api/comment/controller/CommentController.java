@@ -49,7 +49,7 @@ public class CommentController {
     @PatchMapping("/{id}")
     public CommentResponse edit(@AuthenticationPrincipal UserPrincipal me, @PathVariable Long ticketId,
             @PathVariable Long id, @Valid @RequestBody EditCommentRequest request) {
-        return service.edit(me, id, ticketId, request.body());
+        return service.edit(me, id, ticketId, request);
     }
 
     @DeleteMapping("/{id}")

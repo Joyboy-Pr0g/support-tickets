@@ -20,6 +20,7 @@ import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
+import jakarta.persistence.Version;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
@@ -50,6 +51,10 @@ public class Comment implements CursorUtils.cursorable {
 
     @Column(nullable = false)
     private boolean internal = false;
+
+    @Version
+    @Column(nullable = false)
+    private Long version;
 
     @CreatedDate
     @Column(nullable = false, updatable = false)

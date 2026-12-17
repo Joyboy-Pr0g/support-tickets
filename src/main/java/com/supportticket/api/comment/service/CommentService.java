@@ -11,11 +11,13 @@ import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import com.supportticket.api.comment.dto.request.CreateCommentRequest;
+import com.supportticket.api.comment.dto.request.EditCommentRequest;
 import com.supportticket.api.comment.dto.response.CommentHistoryResponse;
 import com.supportticket.api.comment.dto.response.CommentResponse;
 import com.supportticket.api.comment.entity.Comment;
 import com.supportticket.api.comment.entity.CommentAction;
 import com.supportticket.api.comment.entity.CommentHistory;
+import com.supportticket.api.comment.exception.CommentConflictException;
 import com.supportticket.api.comment.mapper.CommentMapper;
 import com.supportticket.api.comment.repository.CommentHistoryRepository;
 import com.supportticket.api.comment.repository.CommentRepository;
@@ -71,7 +73,7 @@ public class CommentService {
     }
 
     @Transactional
-    public CommentResponse edit(UserPrincipal me, Long id, Long ticketId, String body) {
+    public CommentResponse edit(UserPrincipal me, Long id, Long ticketId, EditCommentRequest request) {
         Ticket ticket = findVisibleTicket(me, ticketId);
         if (ticket.getStatus() == TicketStatus.CLOSED) {
             throw new BusinessRuleException("Ticket is already closed");
@@ -79,7 +81,10 @@ public class CommentService {
 
         Comment comment = findOrThrow(id, ticket.getId(), me.getId());
         String oldBody = comment.getBody();
-        comment.edit(body.trim(), Instant.now(clock));
+        if(!Objects.equals(comment.getVersion(), request.version())) {
+            throw new CommentConflictException("This comment was changed by someone else. Refresh to see the latest version.");
+        }
+        comment.edit(request.body().trim(), Instant.now(clock));
 
         User actedBy = userRepository.getReferenceById(me.getId());
         createCommentHistory(comment, CommentAction.EDITED, oldBody, actedBy);

@@ -1,5 +1,8 @@
 package com.supportticket.api.comment;
 
+import com.supportticket.api.comment.dto.request.EditCommentRequest;
+import com.supportticket.api.comment.repository.CommentRepository;
+import com.supportticket.api.comment.service.CommentService;
 import com.supportticket.api.security.JwtService;
 import com.supportticket.api.security.UserPrincipal;
 import com.supportticket.api.ticket.entity.TicketStatus;
@@ -25,6 +28,7 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Primary;
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -32,6 +36,8 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -54,8 +60,12 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
@@ -152,6 +162,12 @@ class CommentTest {
     EntityManagerFactory entityManagerFactory;
     @Autowired
     MutableClock clock;
+    @Autowired
+    CommentService commentService;
+    @Autowired
+    CommentRepository commentRepository;
+    @Autowired
+    PlatformTransactionManager transactionManager;
 
     private User admin;
     private User subAdmin;
@@ -266,8 +282,17 @@ class CommentTest {
         return body(create(ticketId, as, body).andExpect(status().isCreated())).get("id").asLong();
     }
 
+    private long commentVersion(long id) {
+        List<Long> versions = jdbcTemplate.queryForList("select version from comments where id = ?", Long.class, id);
+        return versions.isEmpty() ? 0L : versions.get(0);
+    }
+
+    private ResultActions edit(long ticketId, long id, User as, String body, long version) throws Exception {
+        return send(patch(COMMENT, ticketId, id), as, Map.of("body", body, "version", version));
+    }
+
     private ResultActions edit(long ticketId, long id, User as, String body) throws Exception {
-        return send(patch(COMMENT, ticketId, id), as, Map.of("body", body));
+        return edit(ticketId, id, as, body, commentVersion(id));
     }
 
     private ResultActions remove(long ticketId, long id, User as) throws Exception {
@@ -892,6 +917,97 @@ class CommentTest {
                 assertThat(byId.get(kept).get("body").asString()).isEqualTo("Kept");
                 assertThat(byId.get(deleted).get("body").asString()).isEqualTo("Comment has been deleted");
             }
+        }
+    }
+
+    @Nested
+    class ConcurrentEdit {
+
+        private static final String CARD = "card 4111-1111-1111-1111";
+
+        private void assertRedactedAndClean(long id) {
+            Map<String, Object> row = commentRow(id);
+            assertThat(row.get("body")).isEqualTo("");
+            assertThat(row.get("redacted_at")).isNotNull();
+            assertThat(row.get("deleted_at")).isNotNull();
+            assertThat(historyRows(id)).extracting(r -> r.get("action")).containsExactly("REDACTED");
+            assertThat(historyRows(id)).allSatisfy(r -> assertThat(r.get("old_body")).isNull());
+            assertThat(jdbcTemplate.queryForList("select body from comments", String.class))
+                    .noneMatch(b -> b.contains("4111"));
+            assertThat(jdbcTemplate.queryForList(
+                    "select old_body from comment_history where old_body is not null", String.class))
+                    .noneMatch(b -> b.contains("4111"));
+        }
+
+        @Test
+        void editThatLoadedTheCommentBeforeRedactionCommittedFails() throws Exception {
+            long ticketId = assignedTicket();
+            long id = createComment(ticketId, customer, CARD);
+            long versionSeenByAuthor = commentVersion(id);
+            TransactionTemplate authorTx = new TransactionTemplate(transactionManager);
+            ExecutorService adminThread = Executors.newSingleThreadExecutor();
+
+            try {
+                authorTx.executeWithoutResult(tx -> {
+                    commentRepository.findById(id).orElseThrow();
+
+                    try {
+                        adminThread.submit(() -> redact(ticketId, id, admin).andExpect(status().isNoContent()))
+                                .get(10, TimeUnit.SECONDS);
+                    } catch (Exception e) {
+                        throw new IllegalStateException(e);
+                    }
+                    assertThat(commentVersion(id)).isGreaterThan(versionSeenByAuthor);
+
+                    assertThatThrownBy(() -> commentService.edit(UserPrincipal.from(customer), id, ticketId,
+                            new EditCommentRequest("card removed", versionSeenByAuthor)))
+                            .isInstanceOf(OptimisticLockingFailureException.class);
+                    tx.setRollbackOnly();
+                });
+            } finally {
+                adminThread.shutdownNow();
+            }
+
+            assertRedactedAndClean(id);
+        }
+
+        @Test
+        void editWithVersionReadBeforeRedactionIsRejectedWith409() throws Exception {
+            long ticketId = assignedTicket();
+            long id = createComment(ticketId, customer, CARD);
+            long versionSeenByAuthor = commentVersion(id);
+
+            redact(ticketId, id, admin).andExpect(status().isNoContent());
+
+            edit(ticketId, id, customer, "card removed", versionSeenByAuthor)
+                    .andExpect(status().isConflict());
+
+            assertRedactedAndClean(id);
+        }
+
+        @Test
+        void secondEditWithTheSameOldVersionIsRejectedWith409() throws Exception {
+            long ticketId = assignedTicket();
+            long id = createComment(ticketId, customer, "First");
+            long version = commentVersion(id);
+
+            edit(ticketId, id, customer, "Second", version).andExpect(status().isOk());
+            edit(ticketId, id, customer, "Third", version).andExpect(status().isConflict());
+
+            assertThat(commentRow(id).get("body")).isEqualTo("Second");
+            assertThat(historyRows(id)).extracting(r -> r.get("old_body")).containsExactly("First");
+        }
+
+        @Test
+        void editWithoutVersionIsRejected() throws Exception {
+            long ticketId = assignedTicket();
+            long id = createComment(ticketId, customer, "First");
+
+            send(patch(COMMENT, ticketId, id), customer, Map.of("body", "Second"))
+                    .andExpect(status().isBadRequest());
+
+            assertThat(commentRow(id).get("body")).isEqualTo("First");
+            assertThat(historyRows(id)).isEmpty();
         }
     }
 

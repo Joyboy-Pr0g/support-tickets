@@ -244,18 +244,18 @@ public class TicketService {
 
     public PageResponse<CustomerTicketResponse> listForCustomer(UserPrincipal me, CustomerTicketFilter filter) {
         return list(TicketSpecification.forCustomer(me.getId(), filter),
-                ticket -> ticketMapper.toCustomer(ticket, false),
+                ticket -> ticketMapper.toCustomer(ticket, true),
                 filter);
     }
 
     public PageResponse<AgentTicketResponse> listForAgent(UserPrincipal me, AgentTicketFilter filter) {
-        return list(TicketSpecification.forAgent(me.getId(), filter), ticket -> ticketMapper.toAgent(ticket, false),
+        return list(TicketSpecification.forAgent(me.getId(), filter), ticket -> ticketMapper.toAgent(ticket, true),
                 filter,
                 "reporter");
     }
 
     public PageResponse<AdminTicketResponse> listForAdmin(AdminTicketFilter filter) {
-        return list(TicketSpecification.forAdmin(filter), ticket -> ticketMapper.toAdmin(ticket, false), filter,
+        return list(TicketSpecification.forAdmin(filter), ticket -> ticketMapper.toAdmin(ticket, true), filter,
                 "reporter",
                 "assignee");
     }

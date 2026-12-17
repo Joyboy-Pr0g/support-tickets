@@ -18,14 +18,14 @@ public class TicketMapper {
     private final UserMapper userMapper;
 
     public AdminTicketResponse toAdmin(Ticket ticket) {
-        return toAdmin(ticket, true);
+        return toAdmin(ticket, false);
     }
 
     public AdminTicketResponse toAdmin(Ticket ticket, Boolean isPreview) {
         return new AdminTicketResponse(
                 ticket.getId(),
                 ticket.getTitle(),
-                isPreview ? ticket.getDescription() : preview(ticket.getDescription()),
+                isPreview ? preview(ticket.getDescription()) : ticket.getDescription(),
                 userMapper.toSummary(ticket.getReporter()),
                 userMapper.toSummary(ticket.getAssignee()),
                 ticket.getStatus(),
@@ -41,14 +41,14 @@ public class TicketMapper {
     }
 
     public AgentTicketResponse toAgent(Ticket ticket) {
-        return toAgent(ticket, true);
+        return toAgent(ticket, false);
     }
 
     public AgentTicketResponse toAgent(Ticket ticket, Boolean isPreview) {
         return new AgentTicketResponse(
                 ticket.getId(),
                 ticket.getTitle(),
-                isPreview ? ticket.getDescription() : preview(ticket.getDescription()),
+                isPreview ? preview(ticket.getDescription()) : ticket.getDescription(),
                 userMapper.toSummary(ticket.getReporter()),
                 ticket.getStatus(),
                 ticket.getPriority(),
@@ -60,14 +60,14 @@ public class TicketMapper {
     }
 
     public CustomerTicketResponse toCustomer(Ticket ticket) {
-        return toCustomer(ticket, true);
+        return toCustomer(ticket, false);
     }
 
     public CustomerTicketResponse toCustomer(Ticket ticket, Boolean isPreview) {
         return new CustomerTicketResponse(
                 ticket.getId(),
                 ticket.getTitle(),
-                isPreview ? ticket.getDescription() : preview(ticket.getDescription()),
+                isPreview ? preview(ticket.getDescription()) : ticket.getDescription(),
                 ticket.getStatus(),
                 ticket.getVersion(),
                 ticket.getCreatedAt(),
