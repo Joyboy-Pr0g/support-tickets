@@ -15,10 +15,7 @@ import org.springframework.web.context.request.WebRequest;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
-
-import com.supportticket.api.ticket.exception.TicketConflictException;
 import com.supportticket.api.ticket.exception.TicketLimitExceededException;
-
 import tools.jackson.databind.exc.InvalidFormatException;
 import java.util.Arrays;
 import java.util.stream.Collectors;
@@ -124,6 +121,13 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
                 details);
         pd.setTitle("Invalid Paramter");
 
+        return pd;
+    }
+
+    @ExceptionHandler(TicketLimitExceededException.class)
+    public ProblemDetail handleTicketLimit(TicketLimitExceededException ex) {
+        ProblemDetail pd = ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, ex.getMessage());
+        pd.setTitle("Limit exceeded");
         return pd;
     }
 

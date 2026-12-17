@@ -30,4 +30,5 @@ public interface UserRepository extends JpaRepository<User, Long>, JpaSpecificat
         setLocalLockTimeout();
         return lockById(id);
     }
+
 }

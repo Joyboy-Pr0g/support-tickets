@@ -52,7 +52,15 @@ A known filter with a bad value is rejected with 400: an unknown enum value, `si
 
 ### Description preview in lists
 
-List responses carry only the first 150 characters of the description (`TicketListMapper.PREVIEW_LENGTH`). A longer description is cut, trailing whitespace is stripped, and `...` is appended. This keeps list pages small. The full description comes from the single-ticket endpoints (`GET /api/tickets/{id}/customer|agent|admin`).
+List responses carry only the first 150 characters of the description (`TicketMapper.PREVIEW_LENGTH`). A longer description is cut, trailing whitespace is stripped, and `...` is appended. This keeps list pages small. The full description comes from the single-ticket endpoints (`GET /api/tickets/{id}/customer|agent|admin`).
+
+`TicketListMapper` was merged into `TicketMapper`. Each `toAdmin` / `toAgent` / `toCustomer` method has an overload with a flag: the single-ticket endpoints call the one-argument version and get the full description, and the list endpoints pass `false` and get the preview.
+
+### One cursor helper for every list
+
+Tickets, users and comments all page the same way: fetch `size + 1` rows ordered by `(createdAt DESC, id DESC)`, keep `size`, and build the next cursor from the last row. That code was copied in each service. It now lives in `CursorUtils.buildCursorPage(list, size)`, which returns a `CursorPage(list, hasNext, cursor)`.
+
+Any entity that implements `CursorUtils.cursorable` (`getCreatedAt()` and `getId()`) can be paged with it. `Ticket`, `User` and `Comment` implement it.
 
 ### Loading reporter and assignee: a dynamic entity graph with `project(...)`
 
@@ -94,6 +102,90 @@ With an entity graph, Hibernate picks the join from the mapping: `LEFT JOIN` for
 `search` becomes `lower(title) LIKE '%x%' OR lower(description) LIKE '%x%'`. A pattern with a leading `%` cannot use a normal B-tree index, so PostgreSQL scans every row the other filters leave. **This is accepted for now**: ticket volume is small, and on `/mine` and `/agent` the reporter or assignee filter narrows the rows first.
 
 If search gets slow, the options are a `pg_trgm` GIN index on `lower(title)` and `lower(description)`, which supports `LIKE '%x%'`, or full-text search with a `tsvector` column.
+
+## Comments
+
+Comments live under their ticket: `/api/tickets/{ticketId}/comments`.
+
+| Method | Path | Who |
+| --- | --- | --- |
+| `POST` | `/` | Anyone who can see the ticket, if its status allows it (see below) |
+| `GET` | `/?cursor=` | Anyone who can see the ticket |
+| `PATCH` | `/{id}` | The comment's author |
+| `DELETE` | `/{id}` | The comment's author |
+| `PATCH` | `/{id}/redact` | ADMIN, SUB_ADMIN |
+| `GET` | `/{id}/history` | ADMIN, SUB_ADMIN |
+
+There is no "get one comment" endpoint. Comments are always read as a list.
+
+`Ticket` has no `List<Comment>`. Comments are loaded only through `CommentRepository`, so loading a ticket never pulls its whole conversation.
+
+### Who can see a ticket's comments
+
+`CommentService.findVisibleTicket` decides this once, for every comment endpoint:
+
+| Caller | Can see |
+| --- | --- |
+| CUSTOMER | Tickets they reported |
+| AGENT | Tickets **currently** assigned to them |
+| ADMIN, SUB_ADMIN | Every ticket |
+
+Anyone else gets the same 404 as for a ticket that does not exist, so the response does not reveal that the ticket exists. Because the agent check uses the current assignee, an agent loses all access to a ticket's comments (read, write, edit, delete) as soon as the ticket is reassigned.
+
+### Who can write
+
+| Caller | Allowed ticket statuses |
+| --- | --- |
+| CUSTOMER | `OPEN`, `ASSIGNED` |
+| AGENT, ADMIN, SUB_ADMIN | `ASSIGNED`, `RESOLVED` |
+
+- Nobody can comment on a `CLOSED` ticket.
+- A customer cannot comment on a `RESOLVED` ticket. The error tells them to reject the resolution first, which moves the ticket back to `ASSIGNED`.
+- Staff cannot comment on an `OPEN` ticket. An admin assigns it (to themselves or an agent) first.
+
+### Internal notes
+
+Staff can send `"internal": true` to write a note the customer never sees.
+
+- A customer's `internal` value is ignored: their comment is always saved with `internal = false`.
+- A missing `internal` means `false`.
+- Editing cannot change the flag. `EditCommentRequest` has only `body`, and an unknown field such as `internal` is rejected by `fail-on-unknown-properties`.
+- The customer filter (`internal = false`) is added in one place, `CommentSpecification.paginatie`, when the caller is a customer.
+- A customer who sends an internal note's id to `PATCH` or `DELETE` gets the same 404 as for a comment that does not exist.
+
+### Edit and delete: author only, 5 minutes
+
+- Only the author can edit or delete, and only within 5 minutes of `createdAt`. An admin cannot edit someone else's comment either. Admins have redaction for moderation.
+- Not allowed on a deleted or redacted comment, or when the ticket is `CLOSED`.
+- An edit with the same body (after trimming) is rejected.
+- Each change writes a `comment_history` row in the same transaction: `EDITED` with the previous body, or `DELETED` with the body before deletion.
+- A deleted comment stays in the list with the body `Comment has been deleted`, so the conversation keeps its shape.
+
+The time limit uses an injected `java.time.Clock` (`ClockConfig`, `Clock.systemUTC()`), never `Instant.now()`. The service passes `Instant.now(clock)` into `Comment.edit`, `delete` and `redacted`, and the entity uses that time for the check and for `deletedAt` / `redactedAt`. Tests replace the bean with a clock they can move, so "6 minutes later" needs no `sleep`.
+
+### Redaction (moderation)
+
+ADMIN and SUB_ADMIN can redact any comment at any time, including one the author already deleted. Redaction is for content that must disappear, such as a password or card number posted by mistake.
+
+- `body` becomes `''`, `redactedAt` is set, and `deletedAt` is set if it was still empty.
+- A `REDACTED` history row is written with `old_body = NULL`. The database enforces this with `chk_comment_history_redacted_body`.
+- Every earlier history row of that comment (`EDITED`, `DELETED`) also gets `old_body = NULL`. Otherwise an earlier version of the secret would survive in the history.
+- Redacting twice is rejected.
+- A redacted comment is left out of the list completely (`redactedAt IS NULL` in the specification).
+
+The redact and history endpoints take `{ticketId}` in the path but do not check it. Only admins can call them, and admins can see every ticket, so the check would add nothing.
+
+### Comment list
+
+- Newest first on `(createdAt DESC, id DESC)`, through the shared cursor helper.
+- The page size is fixed at 20. A `size` parameter is ignored. This is a support conversation, not a chat app, and the client should not be able to ask for 100 messages at once.
+- The author's name comes from `project("author")` on the `findBy` query, the same dynamic entity graph as the ticket lists. Listing 20 comments by 5 different authors runs the same number of queries as 20 comments by one author.
+
+## Ticket action history
+
+`GET /api/tickets/{id}/actions` returns the ticket's `ticket_actions` rows (`CREATED`, `ASSIGNED`, `STATUS_CHANGED`, and so on) with old and new values.
+
+`TicketActionType` also has `TAG_ADDED` and `TAG_REMOVED`, for the tags feature. `V7__create_tags_and_tickets_tags_tables.sql` creates the `tags` and `ticket_tags` tables. The Java side of tags is not built yet.
 
 ## Concurrency
 

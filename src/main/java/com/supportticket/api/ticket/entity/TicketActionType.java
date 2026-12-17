@@ -6,5 +6,7 @@ public enum TicketActionType {
     UNASSIGNED,
     STATUS_CHANGED,
     PRIORITY_CHANGED,
-    CATEGORY_CHANGED
+    CATEGORY_CHANGED,
+    TAG_REMOVED,
+    TAG_ADDED
 }

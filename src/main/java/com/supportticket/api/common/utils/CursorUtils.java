@@ -3,6 +3,8 @@ package com.supportticket.api.common.utils;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.Base64;
+import java.util.List;
+
 import com.supportticket.api.common.exception.BusinessRuleException;
 
 public final class CursorUtils {
@@ -10,6 +12,18 @@ public final class CursorUtils {
     }
 
     public record CursorDate(Instant createdAt, Long id) {
+    }
+
+    public record CursorPage<T>(
+            List<T> list,
+            boolean hasNext,
+            String cursor) {
+    }
+
+    public interface cursorable {
+        Instant getCreatedAt();
+
+        Long getId();
     }
 
     public static String encode(Instant createdAt, Long id) {
@@ -46,5 +60,20 @@ public final class CursorUtils {
         } catch (RuntimeException ex) {
             throw new BusinessRuleException("Invalid cursor");
         }
+    }
+
+    public static <T extends cursorable> CursorPage<T> buildCursorPage(
+            List<T> list,
+            int size) {
+        boolean hasNext = list.size() > size;
+        list = hasNext ? list.subList(0, size) : list;
+
+        String nextCursor = null;
+        if (hasNext && !list.isEmpty()) {
+            T lastItem = list.get(list.size() - 1);
+            nextCursor = encode(lastItem.getCreatedAt(), lastItem.getId());
+        }
+
+        return new CursorPage<>(list, hasNext, nextCursor);
     }
 }

@@ -10,7 +10,7 @@ import org.springframework.data.annotation.LastModifiedDate;
 import org.springframework.data.jpa.domain.support.AuditingEntityListener;
 
 import com.supportticket.api.common.exception.BusinessRuleException;
-
+import com.supportticket.api.common.utils.CursorUtils;
 import java.time.Instant;
 
 @Entity
@@ -18,7 +18,7 @@ import java.time.Instant;
 @EntityListeners(AuditingEntityListener.class)
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
-public class User {
+public class User implements CursorUtils.cursorable{
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)

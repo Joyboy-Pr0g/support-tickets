@@ -1,7 +1,6 @@
 package com.supportticket.api.ticket.controller;
 
 import java.net.URI;
-
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -27,8 +26,8 @@ import com.supportticket.api.ticket.dto.request.CustomerTicketFilter;
 import com.supportticket.api.ticket.dto.response.AdminTicketResponse;
 import com.supportticket.api.ticket.dto.response.AgentTicketResponse;
 import com.supportticket.api.ticket.dto.response.CustomerTicketResponse;
+import com.supportticket.api.ticket.dto.response.TicketActionResponse;
 import com.supportticket.api.ticket.service.TicketService;
-
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 
@@ -144,6 +143,11 @@ public class TicketController {
     @PreAuthorize("hasAnyRole('ADMIN','SUB_ADMIN')")
     public PageResponse<AdminTicketResponse> listForAdmin(@Valid @ModelAttribute AdminTicketFilter filter) {
         return service.listForAdmin(filter);
+    }
+
+    @GetMapping("/{id}/actions")
+    public PageResponse<TicketActionResponse> getTick(@PathVariable Long id) {
+        return service.getTicketActions(id);
     }
 
 }

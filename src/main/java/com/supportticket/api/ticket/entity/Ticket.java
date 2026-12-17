@@ -8,7 +8,7 @@ import org.springframework.data.jpa.domain.support.AuditingEntityListener;
 
 import com.supportticket.api.common.exception.BusinessRuleException;
 import com.supportticket.api.user.entity.User;
-
+import com.supportticket.api.common.utils.CursorUtils;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EntityListeners;
@@ -31,7 +31,7 @@ import lombok.NoArgsConstructor;
 @Getter
 @EntityListeners(AuditingEntityListener.class)
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
-public class Ticket {
+public class Ticket implements CursorUtils.cursorable {
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)

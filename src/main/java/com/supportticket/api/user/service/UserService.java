@@ -76,21 +76,11 @@ public class UserService {
                 Sort.Order.desc("createdAt"),
                 Sort.Order.desc("id"))).limit(size + 1).all());
 
-        boolean hasNext = users.size() > size;
+        CursorUtils.CursorPage<User> cursorPage = CursorUtils.buildCursorPage(users, size);
 
-        if (hasNext)
-            users = users.subList(0, size);
+        List<UserResponse> content = cursorPage.list().stream().map(userMapper::toResponse).toList();
 
-        String nextCursor = null;
-
-        if (hasNext && !users.isEmpty()) {
-            User lastUser = users.get(users.size() - 1);
-            nextCursor = CursorUtils.encode(lastUser.getCreatedAt(), lastUser.getId());
-        }
-
-        List<UserResponse> content = users.stream().map(userMapper::toResponse).toList();
-
-        return new PageResponse<>(content, nextCursor, hasNext);
+        return new PageResponse<>(content, cursorPage.cursor(), cursorPage.hasNext());
     }
 
     @Transactional

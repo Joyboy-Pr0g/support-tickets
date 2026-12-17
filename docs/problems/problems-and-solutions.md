@@ -65,6 +65,28 @@
 
 > **Solution: break the code on purpose in a copy of the project (remove `@PreAuthorize`, use `==`, ignore the `revokeIfActive` result) and check that at least one test fails. Every one of those changes was caught.**
 
+## 9. Testing a 5-minute limit without waiting 5 minutes
+**Problem:** *"Editing and deleting a comment is only allowed for 5 minutes. A test can't `sleep` for 5 minutes, and with `Instant.now()` in the code there is no way to move time."*
+
+> **Solution: the code reads time from an injected `Clock` bean. The test registers its own `MutableClock` as a `@Primary` bean and moves it: `clock.set(createdAt(id).plus(WINDOW).plusSeconds(1))`.**
+
+> **Note:** `createdAt` is set by JPA auditing, which uses the real system time, not the `Clock`. So the test reads `created_at` from the database and sets the clock relative to it. It also checks the exact boundary: at 5:00 the edit is already rejected.
+
+## 10. A `@TestConfiguration` that `@Nested` classes didn't see
+**Problem:** *"The test clock was a static nested `@TestConfiguration` inside `CommentTest`. Every test failed with `No qualifying bean of type MutableClock`, because all the tests live in `@Nested` classes, and Spring only looks for nested configuration inside the class that is actually being run."*
+
+> **Solution: import it explicitly on the outer class: `@Import(CommentTest.ClockConfig.class)`. The `@Nested` classes inherit the outer class's configuration.**
+
+## 11. Proving that a redacted secret is really gone
+**Problem:** *"The API hides a redacted comment, so the API can't show whether the secret still sits in the database, for example in an old `EDITED` history row."*
+
+> **Solution: check the tables directly. The test posts a card number, edits it, redacts it, then reads every `comments.body` and every `comment_history.old_body` with `JdbcTemplate` and asserts that the number appears nowhere.**
+
+## 12. Checking that the comment list has no N+1
+**Problem:** *"Each comment shows its author's name. With a lazy `author`, every different author on the page would cost one more query."*
+
+> **Solution: count prepared statements with Hibernate `Statistics` (`generate_statistics=true`). The test lists 20 comments by 1 author, then 20 by 5 authors, and asserts both runs use the same number of statements, at most 3.**
+
 
 # 3-Bugs Found and Fixed:
 
@@ -137,3 +159,77 @@
 **Problem:** *"`@LastModifiedDate` is set when Hibernate flushes, which is at commit, after the response was already built."*
 
 > **Solution: call `userRepo.flush()` before mapping to the response. See `06-transactions.md`, section 5.**
+
+## 14. The whole app failed to start because of one JPQL query
+**Problem:** *"`CommentHistoryRepository.clearOldBodyById` used `WHERE ch.commentId = :commentId`. `CommentHistory` has a `comment` field, not `commentId`. Spring Data checks `@Query` strings at startup, so the application context failed, and every test class failed with it, not only the comment tests."*
+
+> **Solution: navigate the relation: `WHERE ch.comment.id = :commentId`. In JPQL you write the entity's field names, not the column names.**
+
+## 15. `@Param` from the wrong library
+**Problem:** *"`CommentHistoryRepository` imported `io.lettuce.core.dynamic.annotation.Param`, which comes from the Redis client. It has the same name as Spring Data's annotation, so the IDE offered it first."*
+
+> **Solution: `org.springframework.data.repository.query.Param`. Add `Param` to the list of names to check on every import.**
+
+## 16. No `Clock` bean
+**Problem:** *"`CommentService` asks for a `java.time.Clock` in its constructor, but nothing created one, so the real app could not start."*
+
+> **Solution: `ClockConfig` with `@Bean Clock clock() { return Clock.systemUTC(); }`.**
+
+## 17. Redaction returned 204 but changed nothing (the important one)
+**Problem:** *"`redacted` loaded the comment, then ran `clearOldBodyById`, then called `comment.redacted()`. The endpoint answered 204, yet the body, `redacted_at` and `deleted_at` stayed the same. Because of that, a redacted comment could still be edited, could be redacted again, still showed in the list, and the secret was still in the table. The edit check and the list filter were correct. They never saw `redactedAt` set, because it was never saved."*
+
+> **Solution: the `@Modifying(clearAutomatically = true)` query clears the persistence context after it runs. That **detaches** every entity loaded before it, including the comment. Changes to a detached entity are not dirty-checked, so nothing was written. Run the bulk update first, then load the comment:**
+> ```java
+> cHistoryRepository.clearOldBodyById(id);
+> Comment comment = commentRepository.findById(id).orElseThrow(...);
+> comment.redacted(Instant.now(clock));
+> ```
+
+> **Rule:** after a `clearAutomatically = true` query, reload any entity you still want to change.
+
+## 18. Redacting twice was allowed
+**Problem:** *"`Comment.redacted()` had no check, so a second redaction wrote a second `REDACTED` history row."*
+
+> **Solution: `if (this.redactedAt != null) throw new BusinessRuleException("Comment is redacted");`**
+
+## 19. Delete and redact were recorded as `EDITED`
+**Problem:** *"`delete` and `redacted` were copied from `edit` and kept `CommentAction.EDITED`, so the history could not tell an edit from a deletion or a moderation."*
+
+> **Solution: `CommentAction.DELETED` and `CommentAction.REDACTED`.**
+
+## 20. The entity ignored the time it was given
+**Problem:** *"`Comment.delete(Instant now)` used `now` for the 5-minute check but set `deletedAt = Instant.now()`. `redacted()` took no time at all. The injected `Clock` was only half used, so tests could not control those timestamps."*
+
+> **Solution: use the parameter (`deletedAt = now`) and give `redacted` an `Instant now` parameter. The service always passes `Instant.now(clock)`.**
+
+## 21. `@Max` on a `String`
+**Problem:** *"`CreateCommentRequest.body` had `@Max(2000)`. `@Max` is for numbers. On a `String`, Hibernate Validator has no validator for it and throws at runtime."*
+
+> **Solution: `@Size(max = 2000)` for text length.**
+
+## 22. A missing `internal` crashed staff comments
+**Problem:** *"`internal` is a `Boolean`, so it is `null` when the client leaves it out. `!customer && request.internal()` unboxes `null` and throws `NullPointerException` (500) for every staff comment without the field."*
+
+> **Solution: `request.internal() != null && request.internal()`, so a missing value means `false`.**
+
+## 23. Admins could create tickets for staff or disabled users
+**Problem:** *"`POST /api/tickets/admin` only checked that the reporter id existed. An admin could open a ticket whose reporter was an agent, an admin, or a disabled customer."*
+
+> **Solution: after `findById`, reject a reporter whose role is not `CUSTOMER` and one that is not enabled, both with 400.**
+
+> **Note:** `findByIdAndRole(id, Role.CUSTOMER)` also blocks it, but it answers 404 "user not found" for a user who exists. The endpoint is admin-only and admins can see every user, so a 404 hides nothing. It only misleads the admin into thinking they typed the wrong id. "Doesn't exist" (404) and "can't be a reporter" (400) are different answers.
+
+## 24. The first assignment's status change had no old value
+**Problem:** *"When a ticket goes from `OPEN` to `ASSIGNED`, the `STATUS_CHANGED` row was written with `old_value = null` instead of `OPEN`."*
+
+> **Solution: pass `oldStatus.name()`, the status saved before `ticket.assign(...)` changed it.**
+
+## 25. "Limit exceeded" answered as "Conflict"
+**Problem:** *"A customer's 4th active ticket returned 409 with the title "Conflict" instead of "Limit exceeded". `TicketLimitExceededException` extends `ConflictException`, and the handler only had a method for `ConflictException`."*
+
+> **Solution: add `@ExceptionHandler(TicketLimitExceededException.class)` with the title "Limit exceeded". When several handlers match, Spring picks the one for the closest exception type, so the subclass handler wins.**
+
+## 26. Single-ticket endpoints returned the preview
+**Problem:** *"After merging `TicketListMapper` into `TicketMapper`, the preview condition was the wrong way round: `GET /api/tickets/{id}/...` returned the 150-character preview, and the lists returned the full description."*
+
+> **Solution: swap the two branches. The test `everyRoleGetsTheFullDescription` caught it.**

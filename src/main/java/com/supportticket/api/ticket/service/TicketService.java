@@ -28,6 +28,7 @@ import com.supportticket.api.ticket.dto.request.CustomerTicketFilter;
 import com.supportticket.api.ticket.dto.response.AdminTicketResponse;
 import com.supportticket.api.ticket.dto.response.AgentTicketResponse;
 import com.supportticket.api.ticket.dto.response.CustomerTicketResponse;
+import com.supportticket.api.ticket.dto.response.TicketActionResponse;
 import com.supportticket.api.ticket.entity.Ticket;
 import com.supportticket.api.ticket.entity.TicketAction;
 import com.supportticket.api.ticket.entity.TicketActionType;
@@ -36,7 +37,6 @@ import com.supportticket.api.ticket.entity.TicketPriority;
 import com.supportticket.api.ticket.entity.TicketStatus;
 import com.supportticket.api.ticket.exception.TicketConflictException;
 import com.supportticket.api.ticket.exception.TicketLimitExceededException;
-import com.supportticket.api.ticket.mapper.TicketListMapper;
 import com.supportticket.api.ticket.mapper.TicketMapper;
 import com.supportticket.api.ticket.repository.TicketActionRepository;
 import com.supportticket.api.ticket.repository.TicketRepository;
@@ -55,7 +55,6 @@ public class TicketService {
     private final TicketRepository ticketRepository;
     private final TicketActionRepository ticketActionRepository;
     private final TicketMapper ticketMapper;
-    private final TicketListMapper ticketListMapper;
     private static final Set<TicketStatus> ACTIVE_STATUSES = EnumSet.of(TicketStatus.OPEN, TicketStatus.ASSIGNED,
             TicketStatus.RESOLVED);
 
@@ -68,9 +67,7 @@ public class TicketService {
 
         Ticket newTicket = new Ticket(request.title().trim(), request.description().trim(), reporter);
         Ticket ticket = ticketRepository.save(newTicket);
-
-        TicketAction ticketAction = new TicketAction(ticket, TicketActionType.CREATED, reporter);
-        ticketActionRepository.save(ticketAction);
+        ticketActionRepository.save(new TicketAction(ticket, TicketActionType.CREATED, reporter));
 
         return ticketMapper.toCustomer(ticket);
     }
@@ -79,6 +76,13 @@ public class TicketService {
     public AdminTicketResponse adminTicketCreate(UserPrincipal me, AdminTicketCreateRequest request) {
         User reporter = userRepository.findById(request.reporterId())
                 .orElseThrow(() -> new ResourceNotFoundException("user not found"));
+
+        if (reporter.getRole() != Role.CUSTOMER) {
+            throw new BusinessRuleException("You can not create tickets to non customer users");
+        }
+        if (!reporter.isEnabled()) {
+            throw new BusinessRuleException("This user is not enabled");
+        }
 
         Ticket newTicket = new Ticket(request.title().trim(), request.description().trim(),
                 request.priority(), request.category(), reporter);
@@ -103,13 +107,11 @@ public class TicketService {
         ticket.assign(assignee);
 
         User actedBy = userRepository.getReferenceById(me.getId());
-        ticketActionRepository
-                .save(new TicketAction(ticket, TicketActionType.ASSIGNED, actedBy, oldAssigneeId,
-                        assignee.getId().toString()));
+        createTicketAction(ticket, TicketActionType.ASSIGNED, actedBy, oldAssigneeId, assignee.getId().toString());
 
         if (oldStatus != ticket.getStatus()) {
-            ticketActionRepository.save(new TicketAction(
-                    ticket, TicketActionType.STATUS_CHANGED, actedBy, oldStatus.name(), ticket.getStatus().name()));
+            createTicketAction(ticket, TicketActionType.STATUS_CHANGED, actedBy, oldStatus.name(),
+                    ticket.getStatus().name());
 
         }
 
@@ -145,9 +147,8 @@ public class TicketService {
         TicketStatus oldStatus = ticket.getStatus();
 
         ticket.resolve();
-
-        ticketActionRepository.save(new TicketAction(ticket, TicketActionType.STATUS_CHANGED, actedBy,
-                oldStatus.name(), ticket.getStatus().name()));
+        createTicketAction(ticket, TicketActionType.STATUS_CHANGED, actedBy, oldStatus.name(),
+                ticket.getStatus().name());
 
         ticketRepository.flush();
 
@@ -242,15 +243,29 @@ public class TicketService {
     }
 
     public PageResponse<CustomerTicketResponse> listForCustomer(UserPrincipal me, CustomerTicketFilter filter) {
-        return list(TicketSpecification.forCustomer(me.getId(), filter), ticketListMapper::toCustomer, filter);
+        return list(TicketSpecification.forCustomer(me.getId(), filter),
+                ticket -> ticketMapper.toCustomer(ticket, false),
+                filter);
     }
 
     public PageResponse<AgentTicketResponse> listForAgent(UserPrincipal me, AgentTicketFilter filter) {
-        return list(TicketSpecification.forAgent(me.getId(), filter), ticketListMapper::toAgent, filter, "reporter");
+        return list(TicketSpecification.forAgent(me.getId(), filter), ticket -> ticketMapper.toAgent(ticket, false),
+                filter,
+                "reporter");
     }
 
     public PageResponse<AdminTicketResponse> listForAdmin(AdminTicketFilter filter) {
-        return list(TicketSpecification.forAdmin(filter), ticketListMapper::toAdmin, filter, "reporter", "assignee");
+        return list(TicketSpecification.forAdmin(filter), ticket -> ticketMapper.toAdmin(ticket, false), filter,
+                "reporter",
+                "assignee");
+    }
+
+    public PageResponse<TicketActionResponse> getTicketActions(Long id) {
+        Ticket ticket = findOrThrow(id);
+        List<TicketActionResponse> actions = ticketActionRepository.findAllByTicketId(ticket.getId()).stream()
+                .map(ticketMapper::toActionRespone).toList();
+
+        return new PageResponse<>(actions, null, false);
     }
 
     private <T> PageResponse<T> list(Specification<Ticket> scope, Function<Ticket, T> mapper, CursorRequest request,
@@ -265,20 +280,10 @@ public class TicketService {
             return fetch.length == 0 ? query.all() : query.project(fetch).all();
         });
 
-        boolean hasNext = tickets.size() > size;
-        if (hasNext) {
-            tickets = tickets.subList(0, size);
-        }
+        CursorUtils.CursorPage<Ticket> cursorPage = CursorUtils.buildCursorPage(tickets, size);
+        List<T> content = cursorPage.list().stream().map(mapper).toList();
 
-        String nextCursor = null;
-        if (hasNext && !tickets.isEmpty()) {
-            Ticket lasTicket = tickets.get(tickets.size() - 1);
-            nextCursor = CursorUtils.encode(lasTicket.getCreatedAt(), lasTicket.getId());
-        }
-
-        List<T> content = tickets.stream().map(mapper).toList();
-
-        return new PageResponse<>(content, nextCursor, hasNext);
+        return new PageResponse<>(content, cursorPage.cursor(), cursorPage.hasNext());
 
     }
 
