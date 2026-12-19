@@ -74,7 +74,7 @@ public class TagService {
     private String normalizeAndNameCheck(String rawName) {
         String name = rawName.trim()
                 .toLowerCase()
-                .replace(" ", "_")
+                .replaceAll("\\s+", "_")
                 .replaceAll("^_+|_+$", "");
 
         Optional<Tag> existing = tagRepository.findByName(name);

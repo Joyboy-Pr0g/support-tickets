@@ -219,8 +219,34 @@ class TagTest {
         void nameIsTrimmedAndStoredLowercase() {
             TagResponse tag = create("  Billing Issue  ");
 
-            assertThat(tag.name()).isEqualTo("billing issue");
-            assertThat(storedName(tag.id())).isEqualTo("billing issue");
+            assertThat(tag.name()).isEqualTo("billing_issue");
+            assertThat(storedName(tag.id())).isEqualTo("billing_issue");
+        }
+
+        @Test
+        void everySpaceBetweenWordsBecomesUnderscore() {
+            TagResponse tag = create("Late Refund Request");
+
+            assertThat(tag.name()).isEqualTo("late_refund_request");
+            assertThat(storedName(tag.id())).isEqualTo("late_refund_request");
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"billing  issue", "billing\tissue", "billing \t  issue"})
+        void anyRunOfWhitespaceBecomesOneUnderscore(String name) {
+            TagResponse tag = create(name);
+
+            assertThat(tag.name()).isEqualTo("billing_issue");
+            assertThat(storedName(tag.id())).isEqualTo("billing_issue");
+        }
+
+        @Test
+        void extraSpacesDoNotCreateADuplicateTag() {
+            create("billing issue");
+
+            assertThatThrownBy(() -> create("billing   issue"))
+                    .isInstanceOf(DuplicateResourceException.class)
+                    .hasMessage("Tag 'billing_issue' already exists");
         }
 
         @Test
@@ -229,8 +255,8 @@ class TagTest {
 
             TagResponse renamed = rename(tag.id(), "  Refund REQUEST ");
 
-            assertThat(renamed.name()).isEqualTo("refund request");
-            assertThat(storedName(tag.id())).isEqualTo("refund request");
+            assertThat(renamed.name()).isEqualTo("refund_request");
+            assertThat(storedName(tag.id())).isEqualTo("refund_request");
         }
 
         @ParameterizedTest
