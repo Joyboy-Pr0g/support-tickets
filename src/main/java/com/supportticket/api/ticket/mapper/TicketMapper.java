@@ -1,9 +1,12 @@
 package com.supportticket.api.ticket.mapper;
 
 import java.util.EnumSet;
+import java.util.List;
 import java.util.Set;
 
 import org.springframework.stereotype.Component;
+
+import com.supportticket.api.tag.dto.response.TagSummary;
 import com.supportticket.api.ticket.dto.response.AiAnalysisResponse;
 import com.supportticket.api.ticket.dto.response.StaffTicketInfo;
 import com.supportticket.api.ticket.dto.response.TicketActionResponse;
@@ -22,11 +25,11 @@ public class TicketMapper {
     private static final int PREVIEW_LENGTH = 150;
     private final UserMapper userMapper;
 
-    public TicketResponse toResponse(Ticket ticket, Role role) {
-        return toResponse(ticket, false, role);
+    public TicketResponse toResponse(Ticket ticket, Role role, List<TagSummary> tags) {
+        return toResponse(ticket, false, role, tags);
     }
 
-    public TicketResponse toResponse(Ticket ticket, Boolean isPreview, Role role) {
+    public TicketResponse toResponse(Ticket ticket, Boolean isPreview, Role role, List<TagSummary> tags) {
         return new TicketResponse(
                 ticket.getId(),
                 ticket.getTitle(),
@@ -36,6 +39,7 @@ public class TicketMapper {
                 STAFF_ROLES.contains(role) ? staffInfo(ticket) : null,
                 ADMIN_ROLES.contains(role) ? aiResponse(ticket) : null,
                 ticket.getVersion(),
+                tags,
                 ticket.getCreatedAt(),
                 ticket.getUpdatedAt());
     }

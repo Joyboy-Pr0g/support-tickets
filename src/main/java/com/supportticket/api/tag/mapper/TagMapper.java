@@ -7,7 +7,7 @@ import com.supportticket.api.tag.entity.Tag;
 
 @Component
 public class TagMapper {
-    public TagResponse tResponse(Tag tag) {
+    public TagResponse toResponse(Tag tag) {
         return new TagResponse(
                 tag.getId(),
                 tag.getName(),

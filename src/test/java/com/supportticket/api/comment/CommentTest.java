@@ -624,6 +624,33 @@ class CommentTest {
             assertThat(row.get("redacted_at")).isNull();
             assertThat(historyRows(onA)).isEmpty();
         }
+
+        @Test
+        void redactThroughAnotherTicketIs404AndChangesNothing() throws Exception {
+            long ticketA = assignedTicket();
+            long ticketB = assignedTicket();
+            long onA = createComment(ticketA, agent, "Secret on A");
+            edit(ticketA, onA, agent, "Edited on A").andExpect(status().isOk());
+
+            assertSameAsMissing(ticketB, onA, (t, id) -> redact(t, id, admin));
+
+            Map<String, Object> row = commentRow(onA);
+            assertThat(row.get("body")).isEqualTo("Edited on A");
+            assertThat(row.get("redacted_at")).isNull();
+            assertThat(historyRows(onA)).extracting(r -> r.get("old_body")).containsExactly("Secret on A");
+        }
+
+        @Test
+        void historyThroughAnotherTicketIs404() throws Exception {
+            long ticketA = assignedTicket();
+            long ticketB = assignedTicket();
+            long onA = createComment(ticketA, agent, "Secret on A");
+            edit(ticketA, onA, agent, "Edited on A").andExpect(status().isOk());
+
+            assertSameAsMissing(ticketB, onA, (t, id) -> history(t, id, admin));
+
+            history(ticketA, onA, admin).andExpect(status().isOk());
+        }
     }
 
     @Nested

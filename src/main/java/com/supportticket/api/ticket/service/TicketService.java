@@ -16,6 +16,11 @@ import com.supportticket.api.common.response.PageResponse;
 import com.supportticket.api.common.utils.CursorUtils;
 import com.supportticket.api.common.utils.NullChecker;
 import com.supportticket.api.security.UserPrincipal;
+import com.supportticket.api.tag.dto.response.TagSummary;
+import com.supportticket.api.tag.entity.Tag;
+import com.supportticket.api.tag.entity.TicketTag;
+import com.supportticket.api.tag.repository.TagRepository;
+import com.supportticket.api.tag.repository.TicketTagRepository;
 import com.supportticket.api.ticket.dto.request.AdminAssignRequest;
 import com.supportticket.api.ticket.dto.request.AdminTicketCreateRequest;
 import com.supportticket.api.ticket.dto.request.AdminTicketFilter;
@@ -52,6 +57,8 @@ public class TicketService {
     private final UserRepository userRepository;
     private final TicketRepository ticketRepository;
     private final TicketActionRepository ticketActionRepository;
+    private final TagRepository tagRepository;
+    private final TicketTagRepository ttRepository;
     private final TicketMapper ticketMapper;
     private static final Set<TicketStatus> ACTIVE_STATUSES = EnumSet.of(TicketStatus.OPEN, TicketStatus.ASSIGNED,
             TicketStatus.RESOLVED);
@@ -67,7 +74,7 @@ public class TicketService {
         Ticket ticket = ticketRepository.save(newTicket);
         ticketActionRepository.save(new TicketAction(ticket, TicketActionType.CREATED, reporter));
 
-        return ticketMapper.toResponse(ticket, me.getRole());
+        return ticketMapper.toResponse(ticket, me.getRole(), null);
     }
 
     @Transactional
@@ -90,7 +97,7 @@ public class TicketService {
 
         ticketActionRepository.save(new TicketAction(ticket, TicketActionType.CREATED, actedBy));
 
-        return ticketMapper.toResponse(ticket, me.getRole());
+        return ticketMapper.toResponse(ticket, me.getRole(), null);
     }
 
     @Transactional
@@ -114,12 +121,17 @@ public class TicketService {
         }
 
         ticketRepository.flush();
-        return ticketMapper.toResponse(ticket, me.getRole());
+        return getById(me, id);
 
     }
 
     public TicketResponse getById(UserPrincipal me, Long id) {
-        return ticketMapper.toResponse(findOrThrow(me, id), me.getRole());
+        Ticket ticket = findOrThrow(me, id);
+        List<TagSummary> tags = me.getRole() == Role.CUSTOMER ? List.of()
+                : ttRepository.findWithTagByTicketId(ticket.getId()).stream()
+                        .map(tt -> new TagSummary(tt.getTag().getId(), tt.getTag().getName()))
+                        .toList();
+        return ticketMapper.toResponse(ticket, me.getRole(), tags);
     }
 
     @Transactional
@@ -135,7 +147,7 @@ public class TicketService {
 
         ticketRepository.flush();
 
-        return ticketMapper.toResponse(ticket, me.getRole());
+        return getById(me, id);
     }
 
     @Transactional
@@ -149,7 +161,7 @@ public class TicketService {
                 ticket.getStatus().name());
 
         ticketRepository.flush();
-        return ticketMapper.toResponse(ticket, me.getRole());
+        return getById(me, id);
     }
 
     @Transactional
@@ -164,7 +176,7 @@ public class TicketService {
                 ticket.getStatus().name());
 
         ticketRepository.flush();
-        return ticketMapper.toResponse(ticket, me.getRole());
+        return ticketMapper.toResponse(ticket, me.getRole(), null);
     }
 
     @Transactional
@@ -178,7 +190,7 @@ public class TicketService {
                 ticket.getStatus().name());
 
         ticketRepository.flush();
-        return ticketMapper.toResponse(ticket, me.getRole());
+        return getById(me, id);
     }
 
     @Transactional
@@ -193,7 +205,7 @@ public class TicketService {
                 ticket.getPriority().name());
 
         ticketRepository.flush();
-        return ticketMapper.toResponse(ticket, me.getRole());
+        return getById(me, id);
     }
 
     @Transactional
@@ -208,7 +220,7 @@ public class TicketService {
                 ticket.getCategory().name());
 
         ticketRepository.flush();
-        return ticketMapper.toResponse(ticket, me.getRole());
+        return getById(me, id);
     }
 
     public PageResponse<TicketResponse> listForCustomer(UserPrincipal me, CustomerTicketFilter filter) {
@@ -231,6 +243,16 @@ public class TicketService {
         return new PageResponse<>(actions, null, false);
     }
 
+    @Transactional
+    public TicketResponse attatchTag(UserPrincipal me, Long id, Long tagId) {
+        Ticket ticket = findOrThrow(me, id);
+        Tag tag = tagRepository.findByIdAndDeletedAtIsNull(tagId)
+                .orElseThrow(() -> new ResourceNotFoundException("Tag not found"));
+        User addedBy = userRepository.getReferenceById(me.getId());
+        ttRepository.save(new TicketTag(ticket, tag, addedBy));
+        return getById(me, id);
+    }
+
     private PageResponse<TicketResponse> list(UserPrincipal me, TicketFilter filter, Specification<Ticket> scope,
             String... fetch) {
         int size = filter.size() != null ? filter.size() : 20;
@@ -246,7 +268,7 @@ public class TicketService {
 
         CursorUtils.CursorPage<Ticket> cursorPage = CursorUtils.buildCursorPage(tickets, size);
         List<TicketResponse> content = cursorPage.list().stream()
-                .map(ticket -> ticketMapper.toResponse(ticket, true, me.getRole()))
+                .map(ticket -> ticketMapper.toResponse(ticket, true, me.getRole(), null))
                 .toList();
 
         return new PageResponse<>(content, cursorPage.cursor(), cursorPage.hasNext());
@@ -266,7 +288,7 @@ public class TicketService {
     }
 
     private Ticket findOrThrow(UserPrincipal me, Long id) {
-        Ticket ticket = ticketRepository.findById(id)
+        Ticket ticket = ticketRepository.findWithUserById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Ticket not found"));
         if (ADMIN_ROLES.contains(me.getRole())) {
             return ticket;

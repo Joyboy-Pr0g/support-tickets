@@ -31,7 +31,7 @@ public class TagService {
     public TagResponse create(CreateTagRequest request) {
         String name = normalizeAndNameCheck(request.name());
 
-        return tagMapper.tResponse(tagRepository.save(new Tag(name)));
+        return tagMapper.toResponse(tagRepository.save(new Tag(name)));
     }
 
     @Transactional
@@ -41,7 +41,7 @@ public class TagService {
         tag.edit(name);
 
         tagRepository.flush();
-        return tagMapper.tResponse(tag);
+        return tagMapper.toResponse(tag);
     }
 
     @Transactional
@@ -62,7 +62,7 @@ public class TagService {
 
     public PageResponse<TagResponse> list() {
         List<TagResponse> content = tagRepository.findAllByDeletedAtIsNullOrderByNameAsc().stream()
-                .map(tagMapper::tResponse).toList();
+                .map(tagMapper::toResponse).toList();
 
         return new PageResponse<>(content, null, false);
     }
