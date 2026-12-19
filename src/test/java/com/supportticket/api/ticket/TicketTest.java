@@ -115,7 +115,7 @@ class TicketTest {
 
     @BeforeEach
     void setUp() {
-        jdbcTemplate.execute("TRUNCATE ticket_actions, tickets, refresh_tokens, users CASCADE");
+        jdbcTemplate.execute("TRUNCATE ticket_actions, tickets, refresh_tokens, users, tags CASCADE");
         admin = save("Main Admin", "admin@example.com", Role.ADMIN);
         subAdmin = save("Sub Admin", "sub@example.com", Role.SUB_ADMIN);
         agent = save("Support Agent", "agent@example.com", Role.AGENT);
@@ -414,7 +414,7 @@ class TicketTest {
                     .andExpect(jsonPath("$.staffInfo.reporter.id").value(customer.getId()))
                     .andExpect(jsonPath("$.staffInfo.reporter.email").value("customer@example.com"))
                     .andExpect(jsonPath("$.assignee").isEmpty())
-                    .andExpect(jsonPath("$.staffInfo.status").value("OPEN"))
+                    .andExpect(jsonPath("$.status").value("OPEN"))
                     .andExpect(jsonPath("$.staffInfo.priority").value("HIGH"))
                     .andExpect(jsonPath("$.staffInfo.category").value("BILLING"))
                     .andExpect(jsonPath("$.staffInfo.aiSummary").isEmpty())
@@ -531,7 +531,7 @@ class TicketTest {
             send(get("/api/tickets/{id}", id), agent)
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$.id").value(id))
-                    .andExpect(jsonPath("$.staffInfo.status").value("ASSIGNED"))
+                    .andExpect(jsonPath("$.status").value("ASSIGNED"))
                     .andExpect(jsonPath("$.staffInfo.reporter.id").value(customer.getId()))
                     .andExpect(jsonPath("$.assignee").doesNotExist())
                     .andExpect(jsonPath("$.aiAnalysisResponse").doesNotExist());
@@ -597,7 +597,7 @@ class TicketTest {
 
             assign(id, agent.getId(), 0, staff)
                     .andExpect(status().isOk())
-                    .andExpect(jsonPath("$.staffInfo.status").value("ASSIGNED"))
+                    .andExpect(jsonPath("$.status").value("ASSIGNED"))
                     .andExpect(jsonPath("$.assignee.id").value(agent.getId()))
                     .andExpect(jsonPath("$.version").value(1));
 
@@ -723,7 +723,7 @@ class TicketTest {
 
             assign(id, subAdmin.getId(), 0, subAdmin)
                     .andExpect(status().isOk())
-                    .andExpect(jsonPath("$.staffInfo.status").value("ASSIGNED"))
+                    .andExpect(jsonPath("$.status").value("ASSIGNED"))
                     .andExpect(jsonPath("$.assignee.id").value(subAdmin.getId()));
 
             assertThat(assigneeOf(id)).isEqualTo(subAdmin.getId());
@@ -790,7 +790,7 @@ class TicketTest {
 
             act("resolve", id, agent)
                     .andExpect(status().isOk())
-                    .andExpect(jsonPath("$.staffInfo.status").value("RESOLVED"))
+                    .andExpect(jsonPath("$.status").value("RESOLVED"))
                     .andExpect(jsonPath("$.version").value(2));
 
             assertThat(statusOf(id)).isEqualTo("RESOLVED");
@@ -806,7 +806,7 @@ class TicketTest {
 
             act("resolve", id, actor(role))
                     .andExpect(status().isOk())
-                    .andExpect(jsonPath("$.staffInfo.status").value("RESOLVED"));
+                    .andExpect(jsonPath("$.status").value("RESOLVED"));
 
             assertLastStatusChange(id, TicketStatus.ASSIGNED, TicketStatus.RESOLVED, actor(role));
         }
@@ -878,7 +878,7 @@ class TicketTest {
 
             act("close", id, admin)
                     .andExpect(status().isOk())
-                    .andExpect(jsonPath("$.staffInfo.status").value("CLOSED"))
+                    .andExpect(jsonPath("$.status").value("CLOSED"))
                     .andExpect(jsonPath("$.version").value(1));
 
             assertThat(statusOf(id)).isEqualTo("CLOSED");
@@ -1043,7 +1043,7 @@ class TicketTest {
 
             act("reopen", id, admin)
                     .andExpect(status().isOk())
-                    .andExpect(jsonPath("$.staffInfo.status").value("ASSIGNED"))
+                    .andExpect(jsonPath("$.status").value("ASSIGNED"))
                     .andExpect(jsonPath("$.assignee.id").value(agent.getId()));
 
             assertThat(assigneeOf(id)).isEqualTo(agent.getId());
@@ -1057,7 +1057,7 @@ class TicketTest {
 
             act("reopen", id, subAdmin)
                     .andExpect(status().isOk())
-                    .andExpect(jsonPath("$.staffInfo.status").value("OPEN"));
+                    .andExpect(jsonPath("$.status").value("OPEN"));
 
             assertLastStatusChange(id, TicketStatus.CLOSED, TicketStatus.OPEN, subAdmin);
         }
@@ -1070,7 +1070,7 @@ class TicketTest {
 
             act("reopen", id, admin)
                     .andExpect(status().isOk())
-                    .andExpect(jsonPath("$.staffInfo.status").value("OPEN"))
+                    .andExpect(jsonPath("$.status").value("OPEN"))
                     .andExpect(jsonPath("$.assignee").isEmpty());
 
             assertThat(assigneeOf(id)).isNull();
@@ -1638,6 +1638,65 @@ class TicketTest {
 
         private ResultActions fetchAdminTickets() throws Exception {
             return send(get(ADMIN_LIST), admin);
+        }
+
+        private long assignedTicketWithTags(int tagCount) throws Exception {
+            long id = createTicket(customer);
+            jdbcTemplate.update("update tickets set assignee_id = ?, status = 'ASSIGNED' where id = ?",
+                    agent.getId(), id);
+            for (int i = 1; i <= tagCount; i++) {
+                Long tagId = jdbcTemplate.queryForObject("insert into tags (name) values (?) returning id",
+                        Long.class, "tag_" + i);
+                jdbcTemplate.update("insert into ticket_tags (ticket_id, tag_id, added_by) values (?, ?, ?)",
+                        id, tagId, admin.getId());
+            }
+            return id;
+        }
+
+        private Statistics clearedStatistics() {
+            Statistics statistics = entityManagerFactory.unwrap(SessionFactory.class).getStatistics();
+            statistics.clear();
+            return statistics;
+        }
+
+        @ParameterizedTest
+        @ValueSource(ints = { 1, 5 })
+        void staffGetByIdRunsThreeQueriesWhateverTheNumberOfTags(int tagCount) throws Exception {
+            long id = assignedTicketWithTags(tagCount);
+            Statistics statistics = clearedStatistics();
+
+            send(get("/api/tickets/{id}", id), admin)
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.staffInfo.reporter.id").value(customer.getId()))
+                    .andExpect(jsonPath("$.assignee.id").value(agent.getId()))
+                    .andExpect(jsonPath("$.tags.length()").value(tagCount));
+
+            assertThat(statistics.getPrepareStatementCount()).isEqualTo(3);
+        }
+
+        @Test
+        void customerGetByIdRunsTwoQueriesAndNoTagQuery() throws Exception {
+            long id = assignedTicketWithTags(3);
+            Statistics statistics = clearedStatistics();
+
+            send(get("/api/tickets/{id}", id), customer)
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.tags.length()").value(0));
+
+            assertThat(statistics.getPrepareStatementCount()).isEqualTo(2);
+        }
+
+        @Test
+        void changeCategoryRunsFiveQueries() throws Exception {
+            long id = assignedTicketWithTags(2);
+            Statistics statistics = clearedStatistics();
+
+            changeField("category", id, "BILLING", 0L, admin)
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.staffInfo.category").value("BILLING"))
+                    .andExpect(jsonPath("$.tags.length()").value(2));
+
+            assertThat(statistics.getPrepareStatementCount()).isEqualTo(5);
         }
 
         @Test
