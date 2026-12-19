@@ -23,9 +23,7 @@ import com.supportticket.api.ticket.dto.request.ChangeCategoryRequest;
 import com.supportticket.api.ticket.dto.request.ChangePriorityRequest;
 import com.supportticket.api.ticket.dto.request.CreateTicketRequest;
 import com.supportticket.api.ticket.dto.request.CustomerTicketFilter;
-import com.supportticket.api.ticket.dto.response.AdminTicketResponse;
-import com.supportticket.api.ticket.dto.response.AgentTicketResponse;
-import com.supportticket.api.ticket.dto.response.CustomerTicketResponse;
+import com.supportticket.api.ticket.dto.response.TicketResponse;
 import com.supportticket.api.ticket.dto.response.TicketActionResponse;
 import com.supportticket.api.ticket.service.TicketService;
 import jakarta.validation.Valid;
@@ -39,116 +37,96 @@ public class TicketController {
 
     @PostMapping
     @PreAuthorize("hasRole('CUSTOMER')")
-    public ResponseEntity<CustomerTicketResponse> create(@AuthenticationPrincipal UserPrincipal me,
+    public ResponseEntity<TicketResponse> create(@AuthenticationPrincipal UserPrincipal me,
             @Valid @RequestBody CreateTicketRequest request) {
-        CustomerTicketResponse created = service.create(me, request);
-        return ResponseEntity.created(URI.create("/api/tickets/" + created.id() + "/customer")).body(created);
+        TicketResponse created = service.create(me, request);
+        return ResponseEntity.created(URI.create("/api/tickets/" + created.id())).body(created);
     }
 
     @PostMapping("/admin")
     @PreAuthorize("hasAnyRole('ADMIN','SUB_ADMIN')")
-    public ResponseEntity<AdminTicketResponse> adminTicketCreate(@AuthenticationPrincipal UserPrincipal me,
+    public ResponseEntity<TicketResponse> adminTicketCreate(@AuthenticationPrincipal UserPrincipal me,
             @Valid @RequestBody AdminTicketCreateRequest request) {
-        AdminTicketResponse created = service.adminTicketCreate(me, request);
-        return ResponseEntity.created(URI.create("/api/tickets/" + created.id() + "/admin")).body(created);
+        TicketResponse created = service.adminTicketCreate(me, request);
+        return ResponseEntity.created(URI.create("/api/tickets/" + created.id())).body(created);
     }
 
     @PatchMapping("/{id}/assign")
     @PreAuthorize("hasAnyRole('ADMIN','SUB_ADMIN')")
-    public AdminTicketResponse assign(@AuthenticationPrincipal UserPrincipal me, @PathVariable Long id,
+    public TicketResponse assign(@AuthenticationPrincipal UserPrincipal me, @PathVariable Long id,
             @Valid @RequestBody AdminAssignRequest request) {
         return service.assign(me, id, request);
     }
 
-    @GetMapping("/{id}/admin")
-    @PreAuthorize("hasAnyRole('ADMIN','SUB_ADMIN')")
-    public AdminTicketResponse getByIdForAdmin(@PathVariable Long id) {
-        return service.getByIdForAdmin(id);
-    }
-
-    @GetMapping("/{id}/agent")
-    @PreAuthorize("hasRole('AGENT')")
-    public AgentTicketResponse getByIdForAgent(@AuthenticationPrincipal UserPrincipal me, @PathVariable Long id) {
-        return service.getByIdForAgent(me, id);
-    }
-
-    @GetMapping("/{id}/customer")
-    @PreAuthorize("hasRole('CUSTOMER')")
-    public CustomerTicketResponse getByIdForCustomer(@AuthenticationPrincipal UserPrincipal me, @PathVariable Long id) {
-        return service.getByIdForCustomer(me, id);
+    @GetMapping("/{id}")
+    public TicketResponse getById(@AuthenticationPrincipal UserPrincipal me, @PathVariable Long id) {
+        return service.getById(me, id);
     }
 
     @PatchMapping("{id}/resolve")
-    @PreAuthorize("hasRole('AGENT')")
-    public AgentTicketResponse resolve(@AuthenticationPrincipal UserPrincipal me, @PathVariable Long id) {
+    @PreAuthorize("hasAnyRole('ADMIN','SUB_ADMIN','AGENT')")
+    public TicketResponse resolve(@AuthenticationPrincipal UserPrincipal me, @PathVariable Long id) {
         return service.resolve(me, id);
     }
 
-    @PatchMapping("{id}/close/admin")
-    @PreAuthorize("hasAnyRole('ADMIN','SUB_ADMIN')")
-    public AdminTicketResponse adminCloseTicket(@AuthenticationPrincipal UserPrincipal me, @PathVariable Long id) {
-        return service.adminCloseTicket(me, id);
-    }
-
-    @PatchMapping("{id}/close/customer")
-    @PreAuthorize("hasRole('CUSTOMER')")
-    public CustomerTicketResponse customerCloseTicket(@AuthenticationPrincipal UserPrincipal me,
-            @PathVariable Long id) {
-        return service.customerCloseTicket(me, id);
+    @PatchMapping("{id}/close")
+    @PreAuthorize("hasAnyRole('ADMIN','SUB_ADMIN', 'CUSTOMER')")
+    public TicketResponse adminCloseTicket(@AuthenticationPrincipal UserPrincipal me, @PathVariable Long id) {
+        return service.close(me, id);
     }
 
     @PatchMapping("{id}/reject-resolve")
     @PreAuthorize("hasRole('CUSTOMER')")
-    public CustomerTicketResponse rejectResolve(@AuthenticationPrincipal UserPrincipal me,
+    public TicketResponse rejectResolve(@AuthenticationPrincipal UserPrincipal me,
             @PathVariable Long id) {
         return service.rejectResolve(me, id);
     }
 
     @PatchMapping("{id}/reopen")
     @PreAuthorize("hasAnyRole('ADMIN','SUB_ADMIN')")
-    public AdminTicketResponse reOpen(@AuthenticationPrincipal UserPrincipal me,
+    public TicketResponse reOpen(@AuthenticationPrincipal UserPrincipal me,
             @PathVariable Long id) {
         return service.reOpen(me, id);
     }
 
     @PatchMapping("{id}/priority")
     @PreAuthorize("hasAnyRole('ADMIN','SUB_ADMIN')")
-    public AdminTicketResponse changePriority(@AuthenticationPrincipal UserPrincipal me,
+    public TicketResponse changePriority(@AuthenticationPrincipal UserPrincipal me,
             @PathVariable Long id, @Valid @RequestBody ChangePriorityRequest request) {
         return service.changePriority(me, id, request);
     }
 
     @PatchMapping("{id}/category")
     @PreAuthorize("hasAnyRole('ADMIN','SUB_ADMIN')")
-    public AdminTicketResponse changeCategory(@AuthenticationPrincipal UserPrincipal me,
+    public TicketResponse changeCategory(@AuthenticationPrincipal UserPrincipal me,
             @PathVariable Long id, @Valid @RequestBody ChangeCategoryRequest request) {
         return service.changeCategory(me, id, request);
     }
 
     @GetMapping("/mine")
     @PreAuthorize("hasRole('CUSTOMER')")
-    public PageResponse<CustomerTicketResponse> listForCustomer(@AuthenticationPrincipal UserPrincipal me,
+    public PageResponse<TicketResponse> listForCustomer(@AuthenticationPrincipal UserPrincipal me,
             @Valid @ModelAttribute CustomerTicketFilter filter) {
         return service.listForCustomer(me, filter);
     }
 
     @GetMapping("/agent")
     @PreAuthorize("hasRole('AGENT')")
-    public PageResponse<AgentTicketResponse> listForAgent(@AuthenticationPrincipal UserPrincipal me,
+    public PageResponse<TicketResponse> listForAgent(@AuthenticationPrincipal UserPrincipal me,
             @Valid @ModelAttribute AgentTicketFilter filter) {
         return service.listForAgent(me, filter);
     }
 
     @GetMapping("/admin")
     @PreAuthorize("hasAnyRole('ADMIN','SUB_ADMIN')")
-    public PageResponse<AdminTicketResponse> listForAdmin(@Valid @ModelAttribute AdminTicketFilter filter) {
-        return service.listForAdmin(filter);
+    public PageResponse<TicketResponse> listForAdmin(@AuthenticationPrincipal UserPrincipal me, @Valid @ModelAttribute AdminTicketFilter filter) {
+        return service.listForAdmin(me,filter);
     }
 
     @GetMapping("/{id}/actions")
     @PreAuthorize("hasAnyRole('ADMIN','SUB_ADMIN')")
-    public PageResponse<TicketActionResponse> getTicket(@PathVariable Long id) {
-        return service.getTicketActions(id);
+    public PageResponse<TicketActionResponse> getTicket(@AuthenticationPrincipal UserPrincipal me, @PathVariable Long id) {
+        return service.getTicketActions(me,id);
     }
 
 }

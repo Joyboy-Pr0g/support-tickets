@@ -1,74 +1,40 @@
 package com.supportticket.api.ticket.mapper;
 
-import org.springframework.stereotype.Component;
+import java.util.EnumSet;
+import java.util.Set;
 
-import com.supportticket.api.ticket.dto.response.AdminTicketResponse;
-import com.supportticket.api.ticket.dto.response.AgentTicketResponse;
-import com.supportticket.api.ticket.dto.response.CustomerTicketResponse;
+import org.springframework.stereotype.Component;
+import com.supportticket.api.ticket.dto.response.AiAnalysisResponse;
+import com.supportticket.api.ticket.dto.response.StaffTicketInfo;
 import com.supportticket.api.ticket.dto.response.TicketActionResponse;
+import com.supportticket.api.ticket.dto.response.TicketResponse;
 import com.supportticket.api.ticket.entity.Ticket;
 import com.supportticket.api.ticket.entity.TicketAction;
+import com.supportticket.api.user.entity.Role;
 import com.supportticket.api.user.mapper.UserMapper;
 import lombok.RequiredArgsConstructor;
 
 @RequiredArgsConstructor
 @Component
 public class TicketMapper {
+    private static final Set<Role> ADMIN_ROLES = EnumSet.of(Role.ADMIN, Role.SUB_ADMIN);
+    private static final Set<Role> STAFF_ROLES = EnumSet.of(Role.ADMIN, Role.SUB_ADMIN, Role.AGENT);
     private static final int PREVIEW_LENGTH = 150;
     private final UserMapper userMapper;
 
-    public AdminTicketResponse toAdmin(Ticket ticket) {
-        return toAdmin(ticket, false);
+    public TicketResponse toResponse(Ticket ticket, Role role) {
+        return toResponse(ticket, false, role);
     }
 
-    public AdminTicketResponse toAdmin(Ticket ticket, Boolean isPreview) {
-        return new AdminTicketResponse(
-                ticket.getId(),
-                ticket.getTitle(),
-                isPreview ? preview(ticket.getDescription()) : ticket.getDescription(),
-                userMapper.toSummary(ticket.getReporter()),
-                userMapper.toSummary(ticket.getAssignee()),
-                ticket.getStatus(),
-                ticket.getPriority(),
-                ticket.getCategory(),
-                ticket.getAiStatus(),
-                ticket.getAiSuggestedPriority(),
-                ticket.getAiSuggestedCategory(),
-                ticket.getAiSummary(),
-                ticket.getVersion(),
-                ticket.getCreatedAt(),
-                ticket.getUpdatedAt());
-    }
-
-    public AgentTicketResponse toAgent(Ticket ticket) {
-        return toAgent(ticket, false);
-    }
-
-    public AgentTicketResponse toAgent(Ticket ticket, Boolean isPreview) {
-        return new AgentTicketResponse(
-                ticket.getId(),
-                ticket.getTitle(),
-                isPreview ? preview(ticket.getDescription()) : ticket.getDescription(),
-                userMapper.toSummary(ticket.getReporter()),
-                ticket.getStatus(),
-                ticket.getPriority(),
-                ticket.getCategory(),
-                ticket.getAiSummary(),
-                ticket.getVersion(),
-                ticket.getCreatedAt(),
-                ticket.getUpdatedAt());
-    }
-
-    public CustomerTicketResponse toCustomer(Ticket ticket) {
-        return toCustomer(ticket, false);
-    }
-
-    public CustomerTicketResponse toCustomer(Ticket ticket, Boolean isPreview) {
-        return new CustomerTicketResponse(
+    public TicketResponse toResponse(Ticket ticket, Boolean isPreview, Role role) {
+        return new TicketResponse(
                 ticket.getId(),
                 ticket.getTitle(),
                 isPreview ? preview(ticket.getDescription()) : ticket.getDescription(),
                 ticket.getStatus(),
+                ADMIN_ROLES.contains(role) ? userMapper.toSummary(ticket.getAssignee()) : null,
+                STAFF_ROLES.contains(role) ? staffInfo(ticket) : null,
+                ADMIN_ROLES.contains(role) ? aiResponse(ticket) : null,
                 ticket.getVersion(),
                 ticket.getCreatedAt(),
                 ticket.getUpdatedAt());
@@ -81,6 +47,21 @@ public class TicketMapper {
                 action.getOldValue(),
                 action.getNewValue(),
                 action.getCreatedAt());
+    }
+
+    private AiAnalysisResponse aiResponse(Ticket ticket) {
+        return new AiAnalysisResponse(
+                ticket.getAiStatus(),
+                ticket.getAiSuggestedPriority(),
+                ticket.getAiSuggestedCategory());
+    }
+
+    private StaffTicketInfo staffInfo(Ticket ticket) {
+        return new StaffTicketInfo(
+                userMapper.toSummary(ticket.getReporter()),
+                ticket.getPriority(),
+                ticket.getCategory(),
+                ticket.getAiSummary());
     }
 
     private static String preview(String text) {

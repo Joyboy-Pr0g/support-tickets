@@ -6,15 +6,12 @@ import java.util.stream.Stream;
 import org.springframework.data.jpa.domain.Specification;
 import com.supportticket.api.common.utils.CursorUtils;
 import com.supportticket.api.common.utils.LikeUtil;
-import com.supportticket.api.ticket.dto.request.AdminTicketFilter;
-import com.supportticket.api.ticket.dto.request.AgentTicketFilter;
-import com.supportticket.api.ticket.dto.request.CustomerTicketFilter;
+import com.supportticket.api.ticket.dto.request.TicketFilter;
 import com.supportticket.api.ticket.entity.Ticket;
 
 public class TicketSpecification {
 
-    public static Specification<Ticket> forAdmin(
-            AdminTicketFilter filter) {
+    public static Specification<Ticket> matching(TicketFilter filter) {
         return allOf(
                 search(filter.search()),
                 equal("status", filter.status()),
@@ -25,24 +22,12 @@ public class TicketSpecification {
                 idEqual("assignee", filter.assigneeId()));
     }
 
-    public static Specification<Ticket> forAgent(
-            Long assigneeId,
-            AgentTicketFilter filter) {
-        return allOf(
-                search(filter.search()),
-                equal("status", filter.status()),
-                equal("priority", filter.priority()),
-                idEqual("assignee", assigneeId),
-                equal("category", filter.category()));
+    public static Specification<Ticket> reportedBy(Long reporterId) {
+        return idEqual("reporter", reporterId);
     }
 
-    public static Specification<Ticket> forCustomer(
-            Long reporterId,
-            CustomerTicketFilter filter) {
-        return allOf(
-                search(filter.search()),
-                equal("status", filter.status()),
-                idEqual("reporter", reporterId));
+    public static Specification<Ticket> assignedTo(Long assigneeId) {
+        return idEqual("assignee", assigneeId);
     }
 
     @SafeVarargs

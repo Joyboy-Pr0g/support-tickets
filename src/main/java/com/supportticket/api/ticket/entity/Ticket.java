@@ -153,8 +153,9 @@ public class Ticket implements CursorUtils.cursorable {
         if (assignee == null || !assignee.isEnabled()) {
             this.status = TicketStatus.OPEN;
             this.assignee = null;
+        } else {
+            this.status = TicketStatus.ASSIGNED;
         }
-        this.status = TicketStatus.ASSIGNED;
     }
 
     public void changePriority(TicketPriority newPriority) {

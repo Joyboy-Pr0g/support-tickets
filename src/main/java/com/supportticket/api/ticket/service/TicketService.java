@@ -4,7 +4,6 @@ import java.util.EnumSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
-import java.util.function.Function;
 
 import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.domain.Specification;
@@ -12,7 +11,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import com.supportticket.api.common.exception.BusinessRuleException;
 import com.supportticket.api.common.exception.ResourceNotFoundException;
-import com.supportticket.api.common.request.CursorRequest;
+import com.supportticket.api.ticket.dto.request.TicketFilter;
 import com.supportticket.api.common.response.PageResponse;
 import com.supportticket.api.common.utils.CursorUtils;
 import com.supportticket.api.common.utils.NullChecker;
@@ -25,9 +24,7 @@ import com.supportticket.api.ticket.dto.request.ChangeCategoryRequest;
 import com.supportticket.api.ticket.dto.request.ChangePriorityRequest;
 import com.supportticket.api.ticket.dto.request.CreateTicketRequest;
 import com.supportticket.api.ticket.dto.request.CustomerTicketFilter;
-import com.supportticket.api.ticket.dto.response.AdminTicketResponse;
-import com.supportticket.api.ticket.dto.response.AgentTicketResponse;
-import com.supportticket.api.ticket.dto.response.CustomerTicketResponse;
+import com.supportticket.api.ticket.dto.response.TicketResponse;
 import com.supportticket.api.ticket.dto.response.TicketActionResponse;
 import com.supportticket.api.ticket.entity.Ticket;
 import com.supportticket.api.ticket.entity.TicketAction;
@@ -51,6 +48,7 @@ import lombok.RequiredArgsConstructor;
 @Transactional(readOnly = true)
 public class TicketService {
     private static final Sort NEWS_FIRST = Sort.by(Sort.Order.desc("createdAt"), Sort.Order.desc("id"));
+    private static final Set<Role> ADMIN_ROLES = EnumSet.of(Role.ADMIN, Role.SUB_ADMIN);
     private final UserRepository userRepository;
     private final TicketRepository ticketRepository;
     private final TicketActionRepository ticketActionRepository;
@@ -59,7 +57,7 @@ public class TicketService {
             TicketStatus.RESOLVED);
 
     @Transactional
-    public CustomerTicketResponse create(UserPrincipal me, CreateTicketRequest request) {
+    public TicketResponse create(UserPrincipal me, CreateTicketRequest request) {
         User reporter = lockReporter(me.getId());
         if (ticketRepository.countByReporterIdAndStatusIn(reporter.getId(), ACTIVE_STATUSES) >= 3) {
             throw new TicketLimitExceededException("You can not have more than 3 open tickets");
@@ -69,11 +67,11 @@ public class TicketService {
         Ticket ticket = ticketRepository.save(newTicket);
         ticketActionRepository.save(new TicketAction(ticket, TicketActionType.CREATED, reporter));
 
-        return ticketMapper.toCustomer(ticket);
+        return ticketMapper.toResponse(ticket, me.getRole());
     }
 
     @Transactional
-    public AdminTicketResponse adminTicketCreate(UserPrincipal me, AdminTicketCreateRequest request) {
+    public TicketResponse adminTicketCreate(UserPrincipal me, AdminTicketCreateRequest request) {
         User reporter = userRepository.findById(request.reporterId())
                 .orElseThrow(() -> new ResourceNotFoundException("user not found"));
 
@@ -92,12 +90,12 @@ public class TicketService {
 
         ticketActionRepository.save(new TicketAction(ticket, TicketActionType.CREATED, actedBy));
 
-        return ticketMapper.toAdmin(ticket);
+        return ticketMapper.toResponse(ticket, me.getRole());
     }
 
     @Transactional
-    public AdminTicketResponse assign(UserPrincipal me, Long id, AdminAssignRequest request) {
-        Ticket ticket = findOrThrow(id);
+    public TicketResponse assign(UserPrincipal me, Long id, AdminAssignRequest request) {
+        Ticket ticket = findOrThrow(me, id);
         checkVersion(ticket.getVersion(), request.version());
 
         User assignee = findAssignee(me, request.assigneeId());
@@ -116,32 +114,17 @@ public class TicketService {
         }
 
         ticketRepository.flush();
-        return ticketMapper.toAdmin(ticket);
+        return ticketMapper.toResponse(ticket, me.getRole());
 
     }
 
-    public AdminTicketResponse getByIdForAdmin(Long id) {
-        return ticketMapper.toAdmin(findOrThrow(id));
-    }
-
-    public AgentTicketResponse getByIdForAgent(UserPrincipal me, Long id) {
-        Ticket ticket = ticketRepository.findByIdAndAssigneeId(id, me.getId())
-                .orElseThrow(() -> new ResourceNotFoundException("Ticket not found"));
-
-        return ticketMapper.toAgent(ticket);
-    }
-
-    public CustomerTicketResponse getByIdForCustomer(UserPrincipal me, Long id) {
-        Ticket ticket = ticketRepository.findByIdAndReporterId(id, me.getId())
-                .orElseThrow(() -> new ResourceNotFoundException("Ticket not found"));
-
-        return ticketMapper.toCustomer(ticket);
+    public TicketResponse getById(UserPrincipal me, Long id) {
+        return ticketMapper.toResponse(findOrThrow(me, id), me.getRole());
     }
 
     @Transactional
-    public AgentTicketResponse resolve(UserPrincipal me, Long id) {
-        Ticket ticket = ticketRepository.findByIdAndAssigneeId(id, me.getId())
-                .orElseThrow(() -> new ResourceNotFoundException("Ticket not found"));
+    public TicketResponse resolve(UserPrincipal me, Long id) {
+        Ticket ticket = findOrThrow(me, id);
 
         User actedBy = userRepository.getReferenceById(me.getId());
         TicketStatus oldStatus = ticket.getStatus();
@@ -152,12 +135,12 @@ public class TicketService {
 
         ticketRepository.flush();
 
-        return ticketMapper.toAgent(ticket);
+        return ticketMapper.toResponse(ticket, me.getRole());
     }
 
     @Transactional
-    public AdminTicketResponse adminCloseTicket(UserPrincipal me, Long id) {
-        Ticket ticket = findOrThrow(id);
+    public TicketResponse close(UserPrincipal me, Long id) {
+        Ticket ticket = findOrThrow(me, id);
         TicketStatus oldStatus = ticket.getStatus();
         User actedBy = userRepository.getReferenceById(me.getId());
         ticket.close();
@@ -166,25 +149,11 @@ public class TicketService {
                 ticket.getStatus().name());
 
         ticketRepository.flush();
-        return ticketMapper.toAdmin(ticket);
+        return ticketMapper.toResponse(ticket, me.getRole());
     }
 
     @Transactional
-    public CustomerTicketResponse customerCloseTicket(UserPrincipal me, Long id) {
-        Ticket ticket = ticketRepository.findByIdAndReporterId(id, me.getId())
-                .orElseThrow(() -> new ResourceNotFoundException("Ticket not found"));
-        User actedBy = userRepository.getReferenceById(me.getId());
-        TicketStatus oldStatus = ticket.getStatus();
-        ticket.close();
-
-        createTicketAction(ticket, TicketActionType.STATUS_CHANGED, actedBy, oldStatus.name(),
-                ticket.getStatus().name());
-        ticketRepository.flush();
-        return ticketMapper.toCustomer(ticket);
-    }
-
-    @Transactional
-    public CustomerTicketResponse rejectResolve(UserPrincipal me, Long id) {
+    public TicketResponse rejectResolve(UserPrincipal me, Long id) {
         Ticket ticket = ticketRepository.findByIdAndReporterId(id, me.getId())
                 .orElseThrow(() -> new ResourceNotFoundException("Ticket not found"));
         TicketStatus oldStatus = ticket.getStatus();
@@ -195,12 +164,12 @@ public class TicketService {
                 ticket.getStatus().name());
 
         ticketRepository.flush();
-        return ticketMapper.toCustomer(ticket);
+        return ticketMapper.toResponse(ticket, me.getRole());
     }
 
     @Transactional
-    public AdminTicketResponse reOpen(UserPrincipal me, Long id) {
-        Ticket ticket = findOrThrow(id);
+    public TicketResponse reOpen(UserPrincipal me, Long id) {
+        Ticket ticket = findOrThrow(me, id);
         TicketStatus oldStatus = ticket.getStatus();
         User actedBy = userRepository.getReferenceById(me.getId());
         ticket.reOpen();
@@ -209,12 +178,12 @@ public class TicketService {
                 ticket.getStatus().name());
 
         ticketRepository.flush();
-        return ticketMapper.toAdmin(ticket);
+        return ticketMapper.toResponse(ticket, me.getRole());
     }
 
     @Transactional
-    public AdminTicketResponse changePriority(UserPrincipal me, Long id, ChangePriorityRequest request) {
-        Ticket ticket = findOrThrow(id);
+    public TicketResponse changePriority(UserPrincipal me, Long id, ChangePriorityRequest request) {
+        Ticket ticket = findOrThrow(me, id);
         checkVersion(ticket.getVersion(), request.version());
         TicketPriority oldValue = ticket.getPriority();
         User actedBy = userRepository.getReferenceById(me.getId());
@@ -224,12 +193,12 @@ public class TicketService {
                 ticket.getPriority().name());
 
         ticketRepository.flush();
-        return ticketMapper.toAdmin(ticket);
+        return ticketMapper.toResponse(ticket, me.getRole());
     }
 
     @Transactional
-    public AdminTicketResponse changeCategory(UserPrincipal me, Long id, ChangeCategoryRequest request) {
-        Ticket ticket = findOrThrow(id);
+    public TicketResponse changeCategory(UserPrincipal me, Long id, ChangeCategoryRequest request) {
+        Ticket ticket = findOrThrow(me, id);
         checkVersion(ticket.getVersion(), request.version());
         TicketCategory oldValue = ticket.getCategory();
         User actedBy = userRepository.getReferenceById(me.getId());
@@ -239,41 +208,36 @@ public class TicketService {
                 ticket.getCategory().name());
 
         ticketRepository.flush();
-        return ticketMapper.toAdmin(ticket);
+        return ticketMapper.toResponse(ticket, me.getRole());
     }
 
-    public PageResponse<CustomerTicketResponse> listForCustomer(UserPrincipal me, CustomerTicketFilter filter) {
-        return list(TicketSpecification.forCustomer(me.getId(), filter),
-                ticket -> ticketMapper.toCustomer(ticket, true),
-                filter);
+    public PageResponse<TicketResponse> listForCustomer(UserPrincipal me, CustomerTicketFilter filter) {
+        return list(me, filter, TicketSpecification.reportedBy(me.getId()));
     }
 
-    public PageResponse<AgentTicketResponse> listForAgent(UserPrincipal me, AgentTicketFilter filter) {
-        return list(TicketSpecification.forAgent(me.getId(), filter), ticket -> ticketMapper.toAgent(ticket, true),
-                filter,
-                "reporter");
+    public PageResponse<TicketResponse> listForAgent(UserPrincipal me, AgentTicketFilter filter) {
+        return list(me, filter, TicketSpecification.assignedTo(me.getId()), "reporter");
     }
 
-    public PageResponse<AdminTicketResponse> listForAdmin(AdminTicketFilter filter) {
-        return list(TicketSpecification.forAdmin(filter), ticket -> ticketMapper.toAdmin(ticket, true), filter,
-                "reporter",
-                "assignee");
+    public PageResponse<TicketResponse> listForAdmin(UserPrincipal me, AdminTicketFilter filter) {
+        return list(me, filter, null, "reporter", "assignee");
     }
 
-    public PageResponse<TicketActionResponse> getTicketActions(Long id) {
-        Ticket ticket = findOrThrow(id);
+    public PageResponse<TicketActionResponse> getTicketActions(UserPrincipal me, Long id) {
+        Ticket ticket = findOrThrow(me, id);
         List<TicketActionResponse> actions = ticketActionRepository.findAllByTicketId(ticket.getId()).stream()
                 .map(ticketMapper::toActionRespone).toList();
 
         return new PageResponse<>(actions, null, false);
     }
 
-    private <T> PageResponse<T> list(Specification<Ticket> scope, Function<Ticket, T> mapper, CursorRequest request,
+    private PageResponse<TicketResponse> list(UserPrincipal me, TicketFilter filter, Specification<Ticket> scope,
             String... fetch) {
-        int size = request.size() != null ? request.size() : 20;
-        CursorUtils.CursorDate cursorDate = CursorUtils.decode(request.cursor());
+        int size = filter.size() != null ? filter.size() : 20;
+        CursorUtils.CursorDate cursorDate = CursorUtils.decode(filter.cursor());
 
-        var specification = TicketSpecification.allOf(scope, TicketSpecification.before(cursorDate));
+        var specification = TicketSpecification.allOf(scope, TicketSpecification.matching(filter),
+                TicketSpecification.before(cursorDate));
 
         var tickets = ticketRepository.findBy(specification, q -> {
             var query = q.sortBy(NEWS_FIRST).limit(size + 1);
@@ -281,7 +245,9 @@ public class TicketService {
         });
 
         CursorUtils.CursorPage<Ticket> cursorPage = CursorUtils.buildCursorPage(tickets, size);
-        List<T> content = cursorPage.list().stream().map(mapper).toList();
+        List<TicketResponse> content = cursorPage.list().stream()
+                .map(ticket -> ticketMapper.toResponse(ticket, true, me.getRole()))
+                .toList();
 
         return new PageResponse<>(content, cursorPage.cursor(), cursorPage.hasNext());
 
@@ -299,8 +265,18 @@ public class TicketService {
                 oldValue, newValue));
     }
 
-    private Ticket findOrThrow(Long id) {
-        return ticketRepository.findById(id).orElseThrow(() -> new ResourceNotFoundException("Ticket not found"));
+    private Ticket findOrThrow(UserPrincipal me, Long id) {
+        Ticket ticket = ticketRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Ticket not found"));
+        if (ADMIN_ROLES.contains(me.getRole())) {
+            return ticket;
+        }
+
+        User owner = me.getRole() == Role.CUSTOMER ? ticket.getReporter() : ticket.getAssignee();
+        if (owner == null || !Objects.equals(owner.getId(), me.getId())) {
+            throw new ResourceNotFoundException("Ticket not found");
+        }
+        return ticket;
     }
 
     private User lockReporter(Long id) {
@@ -332,4 +308,5 @@ public class TicketService {
         }
         return assignee;
     }
+
 }

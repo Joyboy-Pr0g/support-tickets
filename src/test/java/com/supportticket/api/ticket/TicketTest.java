@@ -60,7 +60,6 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.request;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -275,14 +274,14 @@ class TicketTest {
         void createsOpenTicketWithPendingAiAndOneCreatedAction() throws Exception {
             ResultActions result = createAs(customer, "  Login fails  ")
                     .andExpect(status().isCreated())
-                    .andExpect(header().exists("Location"))
                     .andExpect(jsonPath("$.title").value("Login fails"))
-                    .andExpect(jsonPath("$.status").value("OPEN"))
                     .andExpect(jsonPath("$.version").value(0))
                     .andExpect(jsonPath("$.createdAt").isNotEmpty())
-                    .andExpect(jsonPath("$.aiStatus").doesNotExist())
-                    .andExpect(jsonPath("$.aiSummary").doesNotExist());
+                    .andExpect(jsonPath("$.assignee").doesNotExist())
+                    .andExpect(jsonPath("$.staffInfo").doesNotExist())
+                    .andExpect(jsonPath("$.aiAnalysisResponse").doesNotExist());
             long id = body(result).get("id").asLong();
+            assertThat(result.andReturn().getResponse().getHeader("Location")).isEqualTo("/api/tickets/" + id);
 
             Map<String, Object> row = jdbcTemplate.queryForMap("select * from tickets where id = ?", id);
             assertThat(row.get("status")).isEqualTo("OPEN");
@@ -410,19 +409,21 @@ class TicketTest {
         void createsForCustomerAndRecordsStaffAsActor(Role role) throws Exception {
             User staff = actor(role);
 
-            JsonNode created = body(send(post("/api/tickets/admin"), staff, adminCreate(customer.getId()))
+            ResultActions result = send(post("/api/tickets/admin"), staff, adminCreate(customer.getId()))
                     .andExpect(status().isCreated())
-                    .andExpect(header().exists("Location"))
-                    .andExpect(jsonPath("$.reporter.id").value(customer.getId()))
-                    .andExpect(jsonPath("$.reporter.email").value("customer@example.com"))
+                    .andExpect(jsonPath("$.staffInfo.reporter.id").value(customer.getId()))
+                    .andExpect(jsonPath("$.staffInfo.reporter.email").value("customer@example.com"))
                     .andExpect(jsonPath("$.assignee").isEmpty())
-                    .andExpect(jsonPath("$.status").value("OPEN"))
-                    .andExpect(jsonPath("$.priority").value("HIGH"))
-                    .andExpect(jsonPath("$.category").value("BILLING"))
-                    .andExpect(jsonPath("$.aiStatus").value("PENDING"))
-                    .andExpect(jsonPath("$.aiSummary").isEmpty())
-                    .andExpect(jsonPath("$.aiSuggestedPriority").isEmpty())
-                    .andExpect(jsonPath("$.aiSuggestedCategory").isEmpty()));
+                    .andExpect(jsonPath("$.staffInfo.status").value("OPEN"))
+                    .andExpect(jsonPath("$.staffInfo.priority").value("HIGH"))
+                    .andExpect(jsonPath("$.staffInfo.category").value("BILLING"))
+                    .andExpect(jsonPath("$.staffInfo.aiSummary").isEmpty())
+                    .andExpect(jsonPath("$.aiAnalysisResponse.aiStatus").value("PENDING"))
+                    .andExpect(jsonPath("$.aiAnalysisResponse.aiSuggestedPriority").isEmpty())
+                    .andExpect(jsonPath("$.aiAnalysisResponse.aiSuggestedCategory").isEmpty());
+            JsonNode created = body(result);
+            assertThat(result.andReturn().getResponse().getHeader("Location"))
+                    .isEqualTo("/api/tickets/" + created.get("id").asLong());
 
             List<Map<String, Object>> actions = actions(created.get("id").asLong());
             assertThat(actions).hasSize(1);
@@ -489,21 +490,22 @@ class TicketTest {
         void customerSeesOwnTicket() throws Exception {
             long id = createTicket(customer);
 
-            send(get("/api/tickets/{id}/customer", id), customer)
+            send(get("/api/tickets/{id}", id), customer)
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$.id").value(id))
-                    .andExpect(jsonPath("$.status").value("OPEN"))
-                    .andExpect(jsonPath("$.reporter").doesNotExist())
-                    .andExpect(jsonPath("$.aiStatus").doesNotExist());
+                    .andExpect(jsonPath("$.title").value("Login fails"))
+                    .andExpect(jsonPath("$.assignee").doesNotExist())
+                    .andExpect(jsonPath("$.staffInfo").doesNotExist())
+                    .andExpect(jsonPath("$.aiAnalysisResponse").doesNotExist());
         }
 
         @Test
         void otherCustomerGets404IdenticalToMissingTicket() throws Exception {
             long id = createTicket(customer);
 
-            ObjectNode foreign = withoutInstance(send(get("/api/tickets/{id}/customer", id), otherCustomer)
+            ObjectNode foreign = withoutInstance(send(get("/api/tickets/{id}", id), otherCustomer)
                     .andExpect(status().isNotFound()));
-            ObjectNode missing = withoutInstance(send(get("/api/tickets/{id}/customer", Long.MAX_VALUE), otherCustomer)
+            ObjectNode missing = withoutInstance(send(get("/api/tickets/{id}", Long.MAX_VALUE), otherCustomer)
                     .andExpect(status().isNotFound()));
 
             assertThat(foreign).isEqualTo(missing);
@@ -513,9 +515,9 @@ class TicketTest {
         void agentGets404ForUnassignedTicketIdenticalToMissingTicket() throws Exception {
             long id = createTicket(customer);
 
-            ObjectNode unassigned = withoutInstance(send(get("/api/tickets/{id}/agent", id), agent)
+            ObjectNode unassigned = withoutInstance(send(get("/api/tickets/{id}", id), agent)
                     .andExpect(status().isNotFound()));
-            ObjectNode missing = withoutInstance(send(get("/api/tickets/{id}/agent", Long.MAX_VALUE), agent)
+            ObjectNode missing = withoutInstance(send(get("/api/tickets/{id}", Long.MAX_VALUE), agent)
                     .andExpect(status().isNotFound()));
 
             assertThat(unassigned).isEqualTo(missing);
@@ -526,14 +528,15 @@ class TicketTest {
             long id = createTicket(customer);
             assign(id, agent.getId(), 0, admin).andExpect(status().isOk());
 
-            send(get("/api/tickets/{id}/agent", id), agent)
+            send(get("/api/tickets/{id}", id), agent)
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$.id").value(id))
-                    .andExpect(jsonPath("$.status").value("ASSIGNED"))
-                    .andExpect(jsonPath("$.reporter.id").value(customer.getId()))
-                    .andExpect(jsonPath("$.aiStatus").doesNotExist());
+                    .andExpect(jsonPath("$.staffInfo.status").value("ASSIGNED"))
+                    .andExpect(jsonPath("$.staffInfo.reporter.id").value(customer.getId()))
+                    .andExpect(jsonPath("$.assignee").doesNotExist())
+                    .andExpect(jsonPath("$.aiAnalysisResponse").doesNotExist());
 
-            send(get("/api/tickets/{id}/agent", id), otherAgent).andExpect(status().isNotFound());
+            send(get("/api/tickets/{id}", id), otherAgent).andExpect(status().isNotFound());
         }
 
         @Test
@@ -542,8 +545,8 @@ class TicketTest {
             assign(id, agent.getId(), 0, admin).andExpect(status().isOk());
             assign(id, otherAgent.getId(), version(id), admin).andExpect(status().isOk());
 
-            send(get("/api/tickets/{id}/agent", id), agent).andExpect(status().isNotFound());
-            send(get("/api/tickets/{id}/agent", id), otherAgent).andExpect(status().isOk());
+            send(get("/api/tickets/{id}", id), agent).andExpect(status().isNotFound());
+            send(get("/api/tickets/{id}", id), otherAgent).andExpect(status().isOk());
         }
 
         @ParameterizedTest
@@ -551,10 +554,10 @@ class TicketTest {
         void staffSeeAnyTicket(Role role) throws Exception {
             long id = createTicket(customer);
 
-            send(get("/api/tickets/{id}/admin", id), actor(role))
+            send(get("/api/tickets/{id}", id), actor(role))
                     .andExpect(status().isOk())
-                    .andExpect(jsonPath("$.reporter.id").value(customer.getId()))
-                    .andExpect(jsonPath("$.aiStatus").value("PENDING"));
+                    .andExpect(jsonPath("$.staffInfo.reporter.id").value(customer.getId()))
+                    .andExpect(jsonPath("$.aiAnalysisResponse.aiStatus").value("PENDING"));
         }
 
         @Test
@@ -564,20 +567,20 @@ class TicketTest {
                     "description", description)).andExpect(status().isCreated())).get("id").asLong();
             assign(id, agent.getId(), 0, admin).andExpect(status().isOk());
 
-            send(get("/api/tickets/{id}/customer", id), customer)
+            send(get("/api/tickets/{id}", id), customer)
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$.description").value(description));
-            send(get("/api/tickets/{id}/agent", id), agent)
+            send(get("/api/tickets/{id}", id), agent)
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$.description").value(description));
-            send(get("/api/tickets/{id}/admin", id), admin)
+            send(get("/api/tickets/{id}", id), admin)
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$.description").value(description));
         }
 
         @Test
         void staffGet404ForMissingTicket() throws Exception {
-            send(get("/api/tickets/{id}/admin", Long.MAX_VALUE), admin)
+            send(get("/api/tickets/{id}", Long.MAX_VALUE), admin)
                     .andExpect(status().isNotFound())
                     .andExpect(jsonPath("$.detail").value("Ticket not found"));
         }
@@ -594,7 +597,7 @@ class TicketTest {
 
             assign(id, agent.getId(), 0, staff)
                     .andExpect(status().isOk())
-                    .andExpect(jsonPath("$.status").value("ASSIGNED"))
+                    .andExpect(jsonPath("$.staffInfo.status").value("ASSIGNED"))
                     .andExpect(jsonPath("$.assignee.id").value(agent.getId()))
                     .andExpect(jsonPath("$.version").value(1));
 
@@ -649,7 +652,7 @@ class TicketTest {
                     .andExpect(jsonPath("$.detail").value("This ticket has been updated, refresh"));
 
             assertThat(actions(id)).hasSize(3);
-            send(get("/api/tickets/{id}/admin", id), admin)
+            send(get("/api/tickets/{id}", id), admin)
                     .andExpect(jsonPath("$.assignee.id").value(agent.getId()));
         }
 
@@ -720,7 +723,7 @@ class TicketTest {
 
             assign(id, subAdmin.getId(), 0, subAdmin)
                     .andExpect(status().isOk())
-                    .andExpect(jsonPath("$.status").value("ASSIGNED"))
+                    .andExpect(jsonPath("$.staffInfo.status").value("ASSIGNED"))
                     .andExpect(jsonPath("$.assignee.id").value(subAdmin.getId()));
 
             assertThat(assigneeOf(id)).isEqualTo(subAdmin.getId());
@@ -787,13 +790,25 @@ class TicketTest {
 
             act("resolve", id, agent)
                     .andExpect(status().isOk())
-                    .andExpect(jsonPath("$.status").value("RESOLVED"))
+                    .andExpect(jsonPath("$.staffInfo.status").value("RESOLVED"))
                     .andExpect(jsonPath("$.version").value(2));
 
             assertThat(statusOf(id)).isEqualTo("RESOLVED");
             assertThat(version(id)).isEqualTo(2);
             assertThat(actions(id)).hasSize(4);
             assertLastStatusChange(id, TicketStatus.ASSIGNED, TicketStatus.RESOLVED, agent);
+        }
+
+        @ParameterizedTest
+        @EnumSource(value = Role.class, names = { "ADMIN", "SUB_ADMIN" })
+        void staffCanResolveAssignedTicket(Role role) throws Exception {
+            long id = assignedTicket();
+
+            act("resolve", id, actor(role))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.staffInfo.status").value("RESOLVED"));
+
+            assertLastStatusChange(id, TicketStatus.ASSIGNED, TicketStatus.RESOLVED, actor(role));
         }
 
         @Test
@@ -861,9 +876,9 @@ class TicketTest {
             long id = createTicket(customer);
             setStatus(id, current);
 
-            act("close/admin", id, admin)
+            act("close", id, admin)
                     .andExpect(status().isOk())
-                    .andExpect(jsonPath("$.status").value("CLOSED"))
+                    .andExpect(jsonPath("$.staffInfo.status").value("CLOSED"))
                     .andExpect(jsonPath("$.version").value(1));
 
             assertThat(statusOf(id)).isEqualTo("CLOSED");
@@ -875,7 +890,7 @@ class TicketTest {
         void subAdminCanClose() throws Exception {
             long id = assignedTicket();
 
-            act("close/admin", id, subAdmin).andExpect(status().isOk());
+            act("close", id, subAdmin).andExpect(status().isOk());
 
             assertLastStatusChange(id, TicketStatus.ASSIGNED, TicketStatus.CLOSED, subAdmin);
         }
@@ -883,9 +898,9 @@ class TicketTest {
         @Test
         void closingTwiceIsRejected() throws Exception {
             long id = createTicket(customer);
-            act("close/admin", id, admin).andExpect(status().isOk());
+            act("close", id, admin).andExpect(status().isOk());
 
-            act("close/admin", id, admin)
+            act("close", id, admin)
                     .andExpect(status().isBadRequest())
                     .andExpect(jsonPath("$.detail").value("Ticket is already closed"));
 
@@ -894,7 +909,7 @@ class TicketTest {
 
         @Test
         void unknownTicketIsNotFound() throws Exception {
-            act("close/admin", Long.MAX_VALUE, admin)
+            act("close", Long.MAX_VALUE, admin)
                     .andExpect(status().isNotFound())
                     .andExpect(jsonPath("$.detail").value("Ticket not found"));
         }
@@ -906,7 +921,7 @@ class TicketTest {
             createTicket(customer);
             createAs(customer, "Fourth").andExpect(status().isConflict());
 
-            act("close/admin", first, admin).andExpect(status().isOk());
+            act("close", first, admin).andExpect(status().isOk());
 
             createAs(customer, "Fourth").andExpect(status().isCreated());
         }
@@ -915,7 +930,7 @@ class TicketTest {
         void parallelClosesRecordOneAction() throws Exception {
             long id = assignedTicket();
 
-            List<Integer> statuses = runTogether(2, () -> act("close/admin", id, admin));
+            List<Integer> statuses = runTogether(2, () -> act("close", id, admin));
 
             assertThat(statuses).containsOnlyOnce(200);
             assertThat(statuses).anyMatch(code -> code == 400 || code == 409);
@@ -931,11 +946,10 @@ class TicketTest {
         void reporterClosesOwnTicket() throws Exception {
             long id = assignedTicket();
 
-            act("close/customer", id, customer)
+            act("close", id, customer)
                     .andExpect(status().isOk())
-                    .andExpect(jsonPath("$.status").value("CLOSED"))
                     .andExpect(jsonPath("$.assignee").doesNotExist())
-                    .andExpect(jsonPath("$.reporter").doesNotExist());
+                    .andExpect(jsonPath("$.staffInfo").doesNotExist());
 
             assertThat(statusOf(id)).isEqualTo("CLOSED");
             assertLastStatusChange(id, TicketStatus.ASSIGNED, TicketStatus.CLOSED, customer);
@@ -945,9 +959,9 @@ class TicketTest {
         void otherCustomerGetsSameNotFoundAsMissingTicket() throws Exception {
             long id = createTicket(customer);
 
-            ObjectNode foreign = withoutInstance(act("close/customer", id, otherCustomer)
+            ObjectNode foreign = withoutInstance(act("close", id, otherCustomer)
                     .andExpect(status().isNotFound()));
-            ObjectNode missing = withoutInstance(act("close/customer", Long.MAX_VALUE, otherCustomer)
+            ObjectNode missing = withoutInstance(act("close", Long.MAX_VALUE, otherCustomer)
                     .andExpect(status().isNotFound()));
 
             assertThat(foreign).isEqualTo(missing);
@@ -958,9 +972,9 @@ class TicketTest {
         @Test
         void closingTwiceIsRejected() throws Exception {
             long id = createTicket(customer);
-            act("close/customer", id, customer).andExpect(status().isOk());
+            act("close", id, customer).andExpect(status().isOk());
 
-            act("close/customer", id, customer)
+            act("close", id, customer)
                     .andExpect(status().isBadRequest())
                     .andExpect(jsonPath("$.detail").value("Ticket is already closed"));
 
@@ -973,7 +987,7 @@ class TicketTest {
             createTicket(customer);
             createTicket(customer);
 
-            act("close/customer", first, customer).andExpect(status().isOk());
+            act("close", first, customer).andExpect(status().isOk());
 
             createAs(customer, "Fourth").andExpect(status().isCreated());
         }
@@ -986,9 +1000,7 @@ class TicketTest {
         void reporterRejectsResolutionAndTicketGoesBackToSameAgent() throws Exception {
             long id = resolvedTicket();
 
-            act("reject-resolve", id, customer)
-                    .andExpect(status().isOk())
-                    .andExpect(jsonPath("$.status").value("ASSIGNED"));
+            act("reject-resolve", id, customer).andExpect(status().isOk());
 
             assertThat(statusOf(id)).isEqualTo("ASSIGNED");
             assertThat(assigneeOf(id)).isEqualTo(agent.getId());
@@ -1027,11 +1039,11 @@ class TicketTest {
         @Test
         void closedTicketWithEnabledAssigneeGoesBackToAssigned() throws Exception {
             long id = assignedTicket();
-            act("close/admin", id, admin).andExpect(status().isOk());
+            act("close", id, admin).andExpect(status().isOk());
 
             act("reopen", id, admin)
                     .andExpect(status().isOk())
-                    .andExpect(jsonPath("$.status").value("ASSIGNED"))
+                    .andExpect(jsonPath("$.staffInfo.status").value("ASSIGNED"))
                     .andExpect(jsonPath("$.assignee.id").value(agent.getId()));
 
             assertThat(assigneeOf(id)).isEqualTo(agent.getId());
@@ -1041,11 +1053,11 @@ class TicketTest {
         @Test
         void closedTicketWithoutAssigneeGoesBackToOpen() throws Exception {
             long id = createTicket(customer);
-            act("close/admin", id, admin).andExpect(status().isOk());
+            act("close", id, admin).andExpect(status().isOk());
 
             act("reopen", id, subAdmin)
                     .andExpect(status().isOk())
-                    .andExpect(jsonPath("$.status").value("OPEN"));
+                    .andExpect(jsonPath("$.staffInfo.status").value("OPEN"));
 
             assertLastStatusChange(id, TicketStatus.CLOSED, TicketStatus.OPEN, subAdmin);
         }
@@ -1053,12 +1065,12 @@ class TicketTest {
         @Test
         void disabledAssigneeIsDroppedAndTicketGoesBackToOpen() throws Exception {
             long id = assignedTicket();
-            act("close/admin", id, admin).andExpect(status().isOk());
+            act("close", id, admin).andExpect(status().isOk());
             disable(agent);
 
             act("reopen", id, admin)
                     .andExpect(status().isOk())
-                    .andExpect(jsonPath("$.status").value("OPEN"))
+                    .andExpect(jsonPath("$.staffInfo.status").value("OPEN"))
                     .andExpect(jsonPath("$.assignee").isEmpty());
 
             assertThat(assigneeOf(id)).isNull();
@@ -1110,13 +1122,13 @@ class TicketTest {
 
             changeField("priority", id, "HIGH", 0L, admin)
                     .andExpect(status().isOk())
-                    .andExpect(jsonPath("$.priority").value("HIGH"))
+                    .andExpect(jsonPath("$.staffInfo.priority").value("HIGH"))
                     .andExpect(jsonPath("$.version").value(1));
             assertLastAction(id, "PRIORITY_CHANGED", null, "HIGH", admin);
 
             changeField("priority", id, "CRITICAL", 1L, subAdmin)
                     .andExpect(status().isOk())
-                    .andExpect(jsonPath("$.priority").value("CRITICAL"))
+                    .andExpect(jsonPath("$.staffInfo.priority").value("CRITICAL"))
                     .andExpect(jsonPath("$.version").value(2));
             assertLastAction(id, "PRIORITY_CHANGED", "HIGH", "CRITICAL", subAdmin);
 
@@ -1176,13 +1188,13 @@ class TicketTest {
 
             changeField("category", id, "BILLING", 0L, admin)
                     .andExpect(status().isOk())
-                    .andExpect(jsonPath("$.category").value("BILLING"))
+                    .andExpect(jsonPath("$.staffInfo.category").value("BILLING"))
                     .andExpect(jsonPath("$.version").value(1));
             assertLastAction(id, "CATEGORY_CHANGED", null, "BILLING", admin);
 
             changeField("category", id, "BUG", 1L, subAdmin)
                     .andExpect(status().isOk())
-                    .andExpect(jsonPath("$.category").value("BUG"))
+                    .andExpect(jsonPath("$.staffInfo.category").value("BUG"))
                     .andExpect(jsonPath("$.version").value(2));
             assertLastAction(id, "CATEGORY_CHANGED", "BILLING", "BUG", subAdmin);
 
@@ -1548,10 +1560,7 @@ class TicketTest {
 
         @ParameterizedTest
         @CsvSource({
-                "resolve, ASSIGNED, CUSTOMER", "resolve, ASSIGNED, ADMIN", "resolve, ASSIGNED, SUB_ADMIN",
-                "close/admin, ASSIGNED, CUSTOMER", "close/admin, ASSIGNED, AGENT",
-                "close/customer, ASSIGNED, AGENT", "close/customer, ASSIGNED, ADMIN",
-                "close/customer, ASSIGNED, SUB_ADMIN",
+                "resolve, ASSIGNED, CUSTOMER", "close, ASSIGNED, AGENT",
                 "reject-resolve, RESOLVED, AGENT", "reject-resolve, RESOLVED, ADMIN",
                 "reject-resolve, RESOLVED, SUB_ADMIN",
                 "reopen, CLOSED, CUSTOMER", "reopen, CLOSED, AGENT"
@@ -1572,9 +1581,8 @@ class TicketTest {
 
             send(post("/api/tickets/admin"), customer, adminCreate(customer.getId()))
                     .andExpect(status().isForbidden());
-            send(get("/api/tickets/{id}/admin", id), customer).andExpect(status().isForbidden());
             assign(id, agent.getId(), 0, customer).andExpect(status().isForbidden());
-            send(get("/api/tickets/{id}/agent", id), customer).andExpect(status().isForbidden());
+            send(get("/api/tickets/{id}/actions", id), customer).andExpect(status().isForbidden());
 
             assertThat(ticketCount(customer)).isEqualTo(1);
             assertThat(actions(id)).hasSize(1);
@@ -1593,9 +1601,8 @@ class TicketTest {
             long id = createTicket(customer);
 
             send(post("/api/tickets/admin"), agent, adminCreate(customer.getId())).andExpect(status().isForbidden());
-            send(get("/api/tickets/{id}/admin", id), agent).andExpect(status().isForbidden());
             assign(id, agent.getId(), 0, agent).andExpect(status().isForbidden());
-            send(get("/api/tickets/{id}/customer", id), agent).andExpect(status().isForbidden());
+            send(get("/api/tickets/{id}/actions", id), agent).andExpect(status().isForbidden());
 
             assertThat(actions(id)).hasSize(1);
         }
@@ -1603,9 +1610,9 @@ class TicketTest {
         @ParameterizedTest
         @CsvSource({
                 "POST, /api/tickets", "POST, /api/tickets/admin", "PATCH, /api/tickets/1/assign",
-                "GET, /api/tickets/1/admin", "GET, /api/tickets/1/agent", "GET, /api/tickets/1/customer",
-                "PATCH, /api/tickets/1/resolve", "PATCH, /api/tickets/1/close/admin",
-                "PATCH, /api/tickets/1/close/customer", "PATCH, /api/tickets/1/reject-resolve",
+                "GET, /api/tickets/1", "GET, /api/tickets/1/actions",
+                "PATCH, /api/tickets/1/resolve", "PATCH, /api/tickets/1/close",
+                "PATCH, /api/tickets/1/reject-resolve",
                 "PATCH, /api/tickets/1/reopen", "PATCH, /api/tickets/1/priority", "PATCH, /api/tickets/1/category",
                 "GET, /api/tickets/mine", "GET, /api/tickets/agent", "GET, /api/tickets/admin"
         })

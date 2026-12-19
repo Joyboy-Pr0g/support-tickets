@@ -1,6 +1,5 @@
 package com.supportticket.api.ticket.dto.request;
 
-import com.supportticket.api.common.request.CursorRequest;
 import com.supportticket.api.ticket.entity.AiStatus;
 import com.supportticket.api.ticket.entity.TicketCategory;
 import com.supportticket.api.ticket.entity.TicketPriority;
@@ -19,6 +18,6 @@ public record AdminTicketFilter(
                 @Positive Long assigneeId,
                 AiStatus aiStatus,
                 @Min(10) @Max(100) Integer size,
-                String cursor) implements CursorRequest {
+                String cursor) implements TicketFilter {
 
 }
